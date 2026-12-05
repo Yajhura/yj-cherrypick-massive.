@@ -1,9 +1,9 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ChevronRight, CircleCheck, CircleMinus, CircleX, Copy, OctagonAlert, RefreshCw, Trash2 } from "lucide-react";
 import { api, errorMessage, PickStatus, RunOutcome, RunRecord } from "../api";
 import { Key, useI18n } from "../i18n";
-import { defaultRepoFilter, filterByRepo, repoName, repoOptions, runCounts } from "../runHistoryModel";
+import { runCounts, runsOfRepo } from "../runHistoryModel";
 import { formatDate } from "./CommitList";
 
 const OUTCOMES: Record<RunOutcome, { text: Key; Icon: typeof CircleCheck; cls: string }> = {
@@ -25,18 +25,18 @@ interface Props {
   active: boolean;
   /** Changes when a run finishes, so a visible list reloads too. */
   refreshKey: string;
-  openRepo: string | null;
+  /** The repository of this tab: only its runs are listed. */
+  repo: string;
   notify: (text: string, error?: boolean) => void;
 }
 
-/** Finished cherry-pick runs, newest first, with a repository filter. */
-export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
+/** The finished cherry-pick runs of this tab's repository, newest first. */
+export function RunHistory({ active, refreshKey, repo, notify }: Props) {
   const { t, te } = useI18n();
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // undefined = not chosen yet: start on the open repository when it has runs.
-  const [repoFilter, setRepoFilter] = useState<string | null | undefined>(undefined);
+  const [clearing, setClearing] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
@@ -55,12 +55,7 @@ export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
     if (active) load();
   }, [active, refreshKey, load]);
 
-  // A different open repository picks its default filter again.
-  useEffect(() => setRepoFilter(undefined), [openRepo]);
-
-  const repos = useMemo(() => repoOptions(runs), [runs]);
-  const filter = repoFilter === undefined ? defaultRepoFilter(runs, openRepo) : repoFilter !== null && !repos.includes(repoFilter) ? null : repoFilter;
-  const shown = filterByRepo(runs, filter);
+  const shown = runsOfRepo(runs, repo);
 
   const toggle = (id: string) =>
     setExpanded((all) => {
@@ -78,20 +73,29 @@ export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
     }
   };
 
-  const clearAll = async () => {
-    const confirmed = await ask(t("runs.clearBody", { count: runs.length }), {
+  /** Removes this repository's runs one by one; the runs of other repositories stay. */
+  const clearRepo = async () => {
+    const ids = shown.map((r) => r.id);
+    const confirmed = await ask(t("runs.clearBody", { count: ids.length }), {
       title: t("runs.clearTitle"),
       kind: "warning",
       okLabel: t("runs.clear"),
       cancelLabel: t("common.cancel"),
     });
     if (!confirmed) return;
+    setClearing(true);
+    const removed = new Set<string>();
     try {
-      await api.clearRuns();
-      setRuns([]);
-      setExpanded(new Set());
+      for (const id of ids) {
+        await api.removeRun(id);
+        removed.add(id);
+      }
     } catch (e) {
       notify(te(errorMessage(e)), true);
+    } finally {
+      setRuns((all) => all.filter((r) => !removed.has(r.id)));
+      setExpanded((all) => new Set([...all].filter((id) => !removed.has(id))));
+      setClearing(false);
     }
   };
 
@@ -100,23 +104,12 @@ export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
   return (
     <section className="runs" aria-label={t("runs.label")}>
       <div className="branches-bar">
-        <label className="runs-filter">
-          <span>{t("runs.repo")}</span>
-          <select value={filter ?? ""} onChange={(e) => setRepoFilter(e.target.value === "" ? null : e.target.value)}>
-            <option value="">{t("runs.allRepos")}</option>
-            {repos.map((r) => (
-              <option key={r} value={r} title={r}>
-                {repoName(r)}
-              </option>
-            ))}
-          </select>
-        </label>
         <span className="muted">{t("runs.count", { count: shown.length })}</span>
         <div className="spacer" />
         <button className="btn ghost" onClick={load} disabled={loading} title={t("runs.reload")} aria-label={t("runs.reload")}>
           <RefreshCw size={16} className={loading ? "spin" : undefined} />
         </button>
-        <button className="btn" onClick={clearAll} disabled={runs.length === 0}>
+        <button className="btn" onClick={clearRepo} disabled={shown.length === 0 || clearing}>
           <Trash2 size={16} /> {t("runs.clear")}
         </button>
       </div>
@@ -135,7 +128,6 @@ export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
           <div className="run-row cp-th" role="row">
             <span role="columnheader" />
             <span role="columnheader">{t("list.date")}</span>
-            <span role="columnheader">{t("runs.repo")}</span>
             <span role="columnheader">{t("dialog.onto")}</span>
             <span role="columnheader">{t("queue.branch")}</span>
             <span role="columnheader">{t("list.status")}</span>
@@ -160,9 +152,6 @@ export function RunHistory({ active, refreshKey, openRepo, notify }: Props) {
                     </button>
                   </span>
                   <span className="mono">{formatDate(run.finishedAt)}</span>
-                  <span className="ellipsis" title={run.repo}>
-                    {repoName(run.repo)}
-                  </span>
                   <span className="mono ellipsis" title={run.target}>
                     {run.target}
                   </span>

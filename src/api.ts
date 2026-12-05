@@ -272,7 +272,6 @@ export const api = {
   dismissQueue: () => invoke<void>("dismiss_queue"),
   listRuns: () => invoke<RunRecord[]>("list_runs"),
   removeRun: (id: string) => invoke<void>("remove_run", { id }),
-  clearRuns: () => invoke<void>("clear_runs"),
   removePendingCommits: (hashes: string[]) => invoke<Session>("remove_pending_commits", { hashes }),
   conflictStatus: () => invoke<ConflictStatus>("conflict_status"),
   conflictFile: (path: string) => invoke<ConflictFile>("conflict_file", { path }),

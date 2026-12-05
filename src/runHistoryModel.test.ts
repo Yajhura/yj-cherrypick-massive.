@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultRepoFilter, filterByRepo, repoName, repoOptions, runCounts } from "./runHistoryModel.ts";
+import { repoName, runCounts, runsOfRepo } from "./runHistoryModel.ts";
 import type { RunRecord } from "./api.ts";
 
 function run(id: string, repo: string, statuses: RunRecord["commits"][number]["status"][] = []): RunRecord {
@@ -26,21 +26,17 @@ test("repoName is the last folder of a Windows or POSIX path", () => {
   assert.equal(repoName(""), "");
 });
 
-test("filterByRepo keeps every run for null and only that repo otherwise, in order", () => {
-  assert.deepEqual(filterByRepo(runs, null).map((r) => r.id), ["r3", "r2", "r1"]);
-  assert.deepEqual(filterByRepo(runs, "C:\\work\\api").map((r) => r.id), ["r3", "r1"]);
-  assert.deepEqual(filterByRepo(runs, "/elsewhere"), []);
+test("runsOfRepo keeps only the runs of that repo, newest first as given", () => {
+  assert.deepEqual(runsOfRepo(runs, "C:\\work\\api").map((r) => r.id), ["r3", "r1"]);
+  assert.deepEqual(runsOfRepo(runs, "/home/me/web/").map((r) => r.id), ["r2"]);
+  assert.deepEqual(runsOfRepo(runs, "/elsewhere"), []);
+  assert.deepEqual(runsOfRepo([], "C:\\work\\api"), []);
 });
 
-test("repoOptions lists each repo once, sorted by display name", () => {
-  assert.deepEqual(repoOptions(runs), ["C:\\work\\api", "/home/me/web/"]);
-  assert.deepEqual(repoOptions([]), []);
-});
-
-test("defaultRepoFilter picks the open repo only when it has runs", () => {
-  assert.equal(defaultRepoFilter(runs, "C:\\work\\api"), "C:\\work\\api");
-  assert.equal(defaultRepoFilter(runs, "C:\\other"), null);
-  assert.equal(defaultRepoFilter(runs, null), null);
+test("runsOfRepo compares paths case-insensitively, with / or \\ and a trailing separator", () => {
+  assert.deepEqual(runsOfRepo(runs, "c:/WORK/api/").map((r) => r.id), ["r3", "r1"]);
+  assert.deepEqual(runsOfRepo(runs, "\\home\\me\\web").map((r) => r.id), ["r2"]);
+  assert.deepEqual(runsOfRepo(runs, "C:\\work\\api2"), []);
 });
 
 test("runCounts counts applied, empty and skipped commits", () => {

@@ -1,4 +1,5 @@
 import type { RunRecord } from "./api";
+import { samePath } from "./repoTabs.ts";
 
 /** The repository folder name of a Windows or POSIX path. */
 export function repoName(path: string): string {
@@ -6,20 +7,9 @@ export function repoName(path: string): string {
   return parts[parts.length - 1] ?? "";
 }
 
-/** Runs of one repository (`null` = all), keeping their order (newest first). */
-export function filterByRepo(runs: RunRecord[], repo: string | null): RunRecord[] {
-  return repo === null ? runs : runs.filter((r) => r.repo === repo);
-}
-
-/** Each repository that has runs, once, sorted by its display name. */
-export function repoOptions(runs: RunRecord[]): string[] {
-  const unique = [...new Set(runs.map((r) => r.repo))];
-  return unique.sort((a, b) => repoName(a).localeCompare(repoName(b), undefined, { sensitivity: "base" }) || a.localeCompare(b));
-}
-
-/** The filter to start with: the open repository when it has runs, else all. */
-export function defaultRepoFilter(runs: RunRecord[], openRepo: string | null): string | null {
-  return openRepo !== null && runs.some((r) => r.repo === openRepo) ? openRepo : null;
+/** The runs of one repository (same path in any spelling), keeping their order (newest first). */
+export function runsOfRepo(runs: RunRecord[], repo: string): RunRecord[] {
+  return runs.filter((r) => samePath(r.repo, repo));
 }
 
 export function runCounts(run: RunRecord): { applied: number; empty: number; skipped: number } {

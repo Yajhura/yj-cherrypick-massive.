@@ -40,6 +40,29 @@ export function cycleTab(state: TabsState, step: 1 | -1): string | null {
   return state.roots[(i + step + state.roots.length) % state.roots.length];
 }
 
+/** A recent repository in the "+" menu; `open` = it already has a tab. */
+export interface RecentEntry {
+  path: string;
+  open: boolean;
+}
+
+/** The recent repos for the "+" menu, in order, once each, marking the ones already open. */
+export function recentMenu(recents: string[], roots: string[]): RecentEntry[] {
+  const entries: RecentEntry[] = [];
+  for (const path of recents) {
+    if (entries.some((e) => samePath(e.path, path))) continue;
+    entries.push({ path, open: findTab(roots, path) >= 0 });
+  }
+  return entries;
+}
+
+/** The menu item after (1) or before (-1) `index`, wrapping around; -1 when there are none. */
+export function moveCursor(index: number, step: 1 | -1, count: number): number {
+  if (count === 0) return -1;
+  if (index < 0) return step === 1 ? 0 : count - 1;
+  return (index + step + count) % count;
+}
+
 /** The repos to reopen on startup: saved tabs once each, plus the repo of a running cherry-pick. */
 export function restoreOrder(saved: string[], runRepo: string | null): string[] {
   const roots: string[] = [];

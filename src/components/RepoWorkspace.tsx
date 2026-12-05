@@ -554,7 +554,7 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
         />
       </div>
       <div {...panel("runs")} className="branches-panel">
-        <RunHistory active={active && tab === "runs"} refreshKey={run.runsKey} openRepo={repo.root} notify={notify} />
+        <RunHistory active={active && tab === "runs"} refreshKey={run.runsKey} repo={repo.root} notify={notify} />
       </div>
       <FileSearch
         open={searchOpen && active}

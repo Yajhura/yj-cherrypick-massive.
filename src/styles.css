@@ -160,6 +160,15 @@ input[type="checkbox"]:disabled { border-color: var(--line); background-color: v
 .repo-tab-close:hover, .repo-tab-add:hover { background: var(--line-soft); color: var(--ink); }
 .repo-tab-add { width: 28px; height: 28px; margin: 0 0 2px 4px; }
 .repo-tab-add:disabled { cursor: default; opacity: 0.6; }
+.repo-tab-add-wrap { display: inline-flex; flex: none; }
+.menu.repo-add-menu { position: fixed; right: auto; width: 360px; max-height: 60vh; overflow-y: auto; z-index: 30; }
+.repo-add-menu .menu-heading { padding: 4px 10px 2px; font-size: 11px; font-weight: 600; color: var(--ink-muted); text-transform: uppercase; }
+.repo-add-menu .menu-sep { height: 1px; margin: 4px 2px; background: var(--line-soft); }
+.repo-add-menu .empty { margin: 6px 10px; font-size: 12px; color: var(--ink-muted); }
+.repo-add-menu button:disabled { cursor: default; opacity: 0.6; }
+.repo-add-menu .recent-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.repo-add-menu .recent-name, .repo-add-menu .recent-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-add-menu .recent-path { font-size: 11px; color: var(--ink-muted); }
 .run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .run-dot.alert { background: var(--danger); }
 [hidden] { display: none !important; }
@@ -654,10 +663,8 @@ dialog.conflict-dialog { width: min(1400px, 96vw); height: 90vh; }
 /* Runs tab: finished cherry-pick runs */
 .runs { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .runs .branches-bar .spacer { flex: 1; }
-.runs-filter { display: inline-flex; align-items: center; gap: 6px; }
-.runs-filter select { max-width: 260px; }
 .run-row {
-  display: grid; grid-template-columns: 30px 130px minmax(100px, 0.8fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 150px minmax(180px, 1.2fr) 30px;
+  display: grid; grid-template-columns: 30px 130px minmax(120px, 1fr) minmax(160px, 1.4fr) 150px minmax(180px, 1.2fr) 30px;
   align-items: center; gap: 8px; min-height: 36px; padding: 0 16px; border-bottom: 1px solid var(--line-soft);
 }
 .run-row.open { background: var(--pane-sunken); }

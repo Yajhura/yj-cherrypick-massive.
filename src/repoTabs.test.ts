@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addOrActivate, closeTab, cycleTab, findTab, normalizePath, restoreOrder, samePath, startActive } from "./repoTabs.ts";
+import { addOrActivate, closeTab, cycleTab, findTab, moveCursor, normalizePath, recentMenu, restoreOrder, samePath, startActive } from "./repoTabs.ts";
 
 test("paths compare case-insensitively with / and \\ normalized and trailing separators ignored", () => {
   assert.equal(normalizePath("C:\\Repos\\App\\"), "c:/repos/app");
@@ -48,6 +48,32 @@ test("startup reopens the saved tabs once each and adds the cherry-pick repo whe
   assert.deepEqual(restoreOrder(["C:/a"], "C:/run"), ["C:/a", "C:/run"]);
   assert.deepEqual(restoreOrder(["C:/a", "C:/Run"], "c:/run"), ["C:/a", "C:/Run"]);
   assert.deepEqual(restoreOrder([], null), []);
+});
+
+test("the + menu lists the recent repos in order and marks the ones already open in a tab", () => {
+  assert.deepEqual(recentMenu(["C:/a", "C:\\Repos\\B", "C:/c"], ["c:/repos/b/", "C:/z"]), [
+    { path: "C:/a", open: false },
+    { path: "C:\\Repos\\B", open: true },
+    { path: "C:/c", open: false },
+  ]);
+  assert.deepEqual(recentMenu(["C:/a"], []), [{ path: "C:/a", open: false }]);
+  assert.deepEqual(recentMenu([], ["C:/a"]), []);
+});
+
+test("the + menu lists a recent repo once even when it is saved with another spelling", () => {
+  assert.deepEqual(recentMenu(["C:/a", "c:\\A\\", "C:/b"], ["C:/a"]), [
+    { path: "C:/a", open: true },
+    { path: "C:/b", open: false },
+  ]);
+});
+
+test("arrow keys move the menu cursor and wrap around", () => {
+  assert.equal(moveCursor(0, 1, 3), 1);
+  assert.equal(moveCursor(2, 1, 3), 0);
+  assert.equal(moveCursor(0, -1, 3), 2);
+  assert.equal(moveCursor(-1, 1, 3), 0);
+  assert.equal(moveCursor(-1, -1, 3), 2);
+  assert.equal(moveCursor(0, 1, 0), -1);
 });
 
 test("startup activates the first preferred repo that opened, else the first tab", () => {

@@ -428,13 +428,15 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
       <RepoTabs
         roots={roots}
         active={activeRoot}
+        recents={settings.recentRepos}
         runRepo={owner}
         runActive={live}
         runStopped={stopped}
         opening={openBusy}
         onSelect={setActiveRoot}
         onClose={closeRepo}
-        onOpen={browse}
+        onOpenRecent={openRepo}
+        onBrowse={browse}
       />
       {tabs.map((tab) => (
         <RepoWorkspace
