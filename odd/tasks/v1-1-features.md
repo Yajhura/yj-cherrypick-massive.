@@ -1,0 +1,30 @@
+# v1.1 features: repo tabs, cherry-pick history, conflict viewer, line endings
+Objective: five user-requested improvements for 1.1.0 on top of v1.0.0.
+Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src-tauri), `npm test` + `npx tsc --noEmit`.
+
+## Specs
+- S1 "PODER ELEGIR DISTINTOS PROYECTOS SIN TENER QUE CERRAR O ABRIR UNO" — decision "Pestañas de repos arriba (Recommended)": each opened repo is a tab at the top, like a browser; one click switches and each tab keeps its own filters/state.
+- S2 Assumption (S1): there is still one active cherry-pick session/queue for the whole app. It stays visible and tagged with its repo while the user switches tabs; starting another run in a different repo is blocked as today. Open tabs are remembered across restarts; a tab can be closed.
+- S3 "LISTA DE CHERRYPICKS masivos HECHOS" — decision "Tab nuevo 'Historial' (Recommended)": a list with date, repo, target(s), created branch, result and commits (applied/empty/skipped), with a repo filter.
+- S4 Assumption (S3): a record is written when a session or queue finishes (pushed, nothing to push, push failed, aborted) before its file is deleted; history is stored in the app data folder and survives restarts.
+- S5 "PODER VER EL ESTADO ACTUAL DEL ARCHIVO SI HAY CONFLICTOS, es decir que haya un botón donde me muestre como esta la el archivo en tre la rama anterior y la nueva y mostrar donde es elconflcito" — decision "Visor en la app + abrir en editor (Recommended)": a "View conflict" button shows the full file in the app with each conflict block marked, target vs commit side by side.
+- S6 "cuando esta en modo cherypick y sale conflicto que haya un botón donde me lleve al archivo completo" — same decision: an "Open file" button opens that file in the user's IDE at the line of the first conflict.
+- S7 "otro error es que los archivos aparece todo modificado cuando en realidad es 1 linea o 2 estos es mas por clrf rfc que sepa ayúdame con esto" — decision "Ignorar en los diffs y avisar (Recommended)": every diff ignores CR at end of line by default, with an option to turn it off; a file whose only change is line endings is marked "line endings only". The cherry-pick itself is not changed.
+
+## Tasks
+- [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · see commit "feat(diff): ignore CR at end of line" (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
+- [ ] T2 S5-S6 conflict viewer (stages/worktree file read, side-by-side blocks) + open file at line · inline · commit
+- [ ] T3 S3-S4 cherry-pick history store + Historial tab · inline · commit
+- [ ] T4 S1-S2 repo tabs · inline · commit
+- [ ] T5 docs (README, PRODUCT) and version 1.1.0 · inline · commit
+
+## Log
+- L1 2026-10-28 user request (verbatim): "FEATURES PARA CHERRYPICK MASIVE
+1. PODER ELEGIR DISTINTOS PROYECTOS SIN TENER QUE CERRAR O ABRIR UNO
+2. LISTA DE CHERRYPICKS masivos HECHOS
+3. PODER VER EL ESTADO ACTUAL DEL ARCHIVO SI HAY CONFLICTOS, es decir que haya un botón donde me muestre como esta la el archivo en tre la rama anterior y la nueva y mostrar donde es elconflcito
+4. otro error es que los archivos aparece todo modificado cuando en realidad es 1 linea o 2 estos es mas por clrf rfc que sepa ayúdame con esto
+5. cuando esta en modo cherypick y sale conflicto que haya un botón donde me lleve al archivo completo". Bugs: "como bugs no he visto casi nada".
+- L2 User decisions: (1) "Pestañas de repos arriba (Recommended)"; (2) "Tab nuevo 'Historial' (Recommended)"; (3+5) "Visor en la app + abrir en editor (Recommended)"; (4) "Ignorar en los diffs y avisar (Recommended)".
+- L3 Exploration evidence: no diff passes --ignore-cr-at-eol (history.rs:43,148-191); only -w from an unsaved Code-tab checkbox; conflicts keep paths only (cherry_pick.rs:41); no stage read command; editor.rs:52-66 has no line support; dismiss/abort delete session.json/queue.json (no history); session/queue are global in app data (lib.rs:327-334); open repo only in App state (App.tsx:79).
+- L4 T1 evidence: git 2.52 with --ignore-cr-at-eol drops EOL-only files from numstat/name-status/patch entirely, so EOL-only is detected as "has line counts without the flag, missing with it" (counts 0/0, eolOnly). New tests: viewer_test ignoring_cr_at_eol_* (3), settings default. UI (badge, Settings checkbox, note) compiled but not driven end to end.

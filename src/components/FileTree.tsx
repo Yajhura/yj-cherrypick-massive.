@@ -23,8 +23,9 @@ export function statusLabel(status: FileChange["status"]): Key {
   return STATUS[status].label;
 }
 
-function Counts({ additions, deletions }: { additions: number | null; deletions: number | null }) {
+function Counts({ additions, deletions, eolOnly }: { additions: number | null; deletions: number | null; eolOnly?: boolean }) {
   const { t } = useI18n();
+  if (eolOnly) return <span className="eol-badge" title={t("diff.eolOnlyNote")}>{t("diff.eolOnly")}</span>;
   if (additions === null) return <span className="muted counts">{t("detail.binary")}</span>;
   return (
     <span className="counts mono">
@@ -86,7 +87,7 @@ export function FileTree({ files, selected, onSelect }: Props) {
             {STATUS[f.status].letter}
           </span>
           <span className="name">{node.name}</span>
-          <Counts additions={f.additions} deletions={f.deletions} />
+          <Counts additions={f.additions} deletions={f.deletions} eolOnly={f.eolOnly} />
         </button>
       );
     });

@@ -131,6 +131,7 @@ fn settings_written_before_language_existed_still_load() {
     assert_eq!(settings.branch_template, "b/{date}", "a saved template is kept");
     assert_eq!(settings.explorer_branch, "origin/develop");
     assert_eq!(settings.language, "auto");
+    assert!(settings.ignore_cr_at_eol, "line endings are ignored by default");
 }
 
 #[test]

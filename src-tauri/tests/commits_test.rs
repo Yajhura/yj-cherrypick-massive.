@@ -124,11 +124,11 @@ fn stat_and_diff_of_a_commit() {
     let f = Fixture::new();
     let hash = f.commit("a.txt", "one\ntwo\n", "add a", "Ana", "2026-02-01T10:00:00");
     let git = Git::new(&f.repo);
-    let stat = commit_stat(&git, &hash).unwrap();
+    let stat = commit_stat(&git, &hash, false).unwrap();
     assert_eq!(stat.len(), 1);
     assert_eq!(stat[0].path, "a.txt");
     assert_eq!((stat[0].additions, stat[0].deletions), (Some(2), Some(0)));
-    let diff = commit_diff(&git, &hash).unwrap();
+    let diff = commit_diff(&git, &hash, false).unwrap();
     assert!(diff.patch.contains("+one"));
     assert!(!diff.truncated);
 }

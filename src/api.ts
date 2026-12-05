@@ -20,6 +20,8 @@ export interface Settings {
   language: string;
   /** Branch the Files tab opens on. */
   explorerBranch: string;
+  /** Diffs hide changes made only of a CR at the end of a line (CRLF/LF). */
+  ignoreCrAtEol: boolean;
 }
 
 export interface Commit {
@@ -65,6 +67,8 @@ export interface FileStat {
   path: string;
   additions: number | null;
   deletions: number | null;
+  /** Only line endings changed; set when CR at end of line is ignored. */
+  eolOnly: boolean;
 }
 
 export interface FileChange {
@@ -75,6 +79,8 @@ export interface FileChange {
   /** null for binary files. */
   additions: number | null;
   deletions: number | null;
+  /** Only line endings changed; set when CR at end of line is ignored. */
+  eolOnly: boolean;
 }
 
 export interface FileVersions {
@@ -200,13 +206,13 @@ export const api = {
   fetchRepo: (repo: string) => invoke<Branch[]>("fetch_repo", { repo }),
   listCommits: (repo: string, query: CommitQuery) => invoke<CommitList>("list_commits", { repo, query }),
   listAuthors: (repo: string, source: string) => invoke<Author[]>("list_authors", { repo, source }),
-  commitStat: (repo: string, hash: string) => invoke<FileStat[]>("commit_stat", { repo, hash }),
-  commitDiff: (repo: string, hash: string) => invoke<CommitDiff>("commit_diff", { repo, hash }),
-  commitFiles: (repo: string, hash: string) => invoke<FileChange[]>("commit_files", { repo, hash }),
-  commitPatch: (repo: string, hash: string, ignoreWhitespace: boolean) =>
-    invoke<CommitDiff>("commit_patch", { repo, hash, ignoreWhitespace }),
-  fileDiff: (repo: string, hash: string, path: string, oldPath: string | null, ignoreWhitespace: boolean) =>
-    invoke<CommitDiff>("file_diff", { repo, hash, path, oldPath, ignoreWhitespace }),
+  commitStat: (repo: string, hash: string, ignoreCr: boolean) => invoke<FileStat[]>("commit_stat", { repo, hash, ignoreCr }),
+  commitDiff: (repo: string, hash: string, ignoreCr: boolean) => invoke<CommitDiff>("commit_diff", { repo, hash, ignoreCr }),
+  commitFiles: (repo: string, hash: string, ignoreCr: boolean) => invoke<FileChange[]>("commit_files", { repo, hash, ignoreCr }),
+  commitPatch: (repo: string, hash: string, ignoreWhitespace: boolean, ignoreCr: boolean) =>
+    invoke<CommitDiff>("commit_patch", { repo, hash, ignoreWhitespace, ignoreCr }),
+  fileDiff: (repo: string, hash: string, path: string, oldPath: string | null, ignoreWhitespace: boolean, ignoreCr: boolean) =>
+    invoke<CommitDiff>("file_diff", { repo, hash, path, oldPath, ignoreWhitespace, ignoreCr }),
   fileVersions: (repo: string, hash: string, path: string, oldPath: string | null) =>
     invoke<FileVersions>("file_versions", { repo, hash, path, oldPath }),
   renderBranchName: (template: string, target: string, tickets: string[]) =>

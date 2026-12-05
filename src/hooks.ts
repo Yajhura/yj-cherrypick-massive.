@@ -78,7 +78,7 @@ interface Detail {
 }
 
 /** Stat and diff of the active commit; the next commit is prefetched so J/K feels instant. */
-export function useCommitDetail(repo: string | null, active: Commit | null, next: Commit | null) {
+export function useCommitDetail(repo: string | null, active: Commit | null, next: Commit | null, ignoreCr: boolean) {
   const cache = useRef(new Map<string, Promise<Detail>>());
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -86,12 +86,12 @@ export function useCommitDetail(repo: string | null, active: Commit | null, next
 
   useEffect(() => {
     cache.current.clear();
-  }, [repo]);
+  }, [repo, ignoreCr]);
 
   const load = (hash: string): Promise<Detail> => {
     let entry = cache.current.get(hash);
     if (!entry && repo) {
-      entry = Promise.all([api.commitStat(repo, hash), api.commitDiff(repo, hash)]).then(([stat, diff]) => ({ stat, diff }));
+      entry = Promise.all([api.commitStat(repo, hash, ignoreCr), api.commitDiff(repo, hash, ignoreCr)]).then(([stat, diff]) => ({ stat, diff }));
       entry.catch(() => cache.current.delete(hash));
       cache.current.set(hash, entry);
       if (cache.current.size > 40) {
@@ -119,7 +119,7 @@ export function useCommitDetail(repo: string | null, active: Commit | null, next
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo, active?.hash, next?.hash]);
+  }, [repo, active?.hash, next?.hash, ignoreCr]);
 
   return { detail, loading, error };
 }

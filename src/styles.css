@@ -616,3 +616,7 @@ aside.detail[hidden] { display: none; }
 }
 .q-row .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-row svg { vertical-align: -2px; }
+
+/* Files whose only change is line endings (CRLF/LF). */
+.eol-badge { flex: none; font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line, currentColor); color: var(--ink-muted); white-space: nowrap; }
+.field.check > span { display: flex; align-items: center; gap: 6px; color: inherit; }

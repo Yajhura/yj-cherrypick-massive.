@@ -17,6 +17,8 @@ interface Props {
   onPrev: () => void;
   onNext: () => void;
   notify: (text: string, error?: boolean) => void;
+  /** Hide changes made only of a CR at the end of a line (Settings). */
+  ignoreCr: boolean;
 }
 
 function readPref(key: string): string | null {
@@ -43,10 +45,11 @@ interface Loaded {
   files: FileChange[];
   patches: Map<string, FilePatch>;
   truncated: boolean;
+  ignoreCr: boolean;
 }
 
 /** The Code tab: the files of one commit, its diff per file and navigation between changes. */
-export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev, onNext, notify }: Props) {
+export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev, onNext, notify, ignoreCr }: Props) {
   const { t, te } = useI18n();
   const [mode, setModeState] = useState<DiffMode>(() => (readPref("diffMode") === "unified" ? "unified" : "split"));
   const setMode = (m: DiffMode) => {
@@ -71,14 +74,14 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
   // Files and the whole patch of the commit.
   useEffect(() => {
     if (!hash || !active) return;
-    if (loaded?.hash === hash && !error) return;
+    if (loaded?.hash === hash && loaded.ignoreCr === ignoreCr && !error) return;
     let stale = false;
     setLoading(true);
     setError(null);
-    Promise.all([api.commitFiles(repoRoot, hash), api.commitPatch(repoRoot, hash, ignoreWs)])
+    Promise.all([api.commitFiles(repoRoot, hash, ignoreCr), api.commitPatch(repoRoot, hash, ignoreWs, ignoreCr)])
       .then(([files, patch]) => {
         if (stale) return;
-        setLoaded({ hash, files, patches: splitPatch(patch.patch), truncated: patch.truncated });
+        setLoaded({ hash, files, patches: splitPatch(patch.patch), truncated: patch.truncated, ignoreCr });
         setVersions(new Map());
         setExtra(new Map());
         setReveal(new Map());
@@ -92,7 +95,7 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
       stale = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repoRoot, hash, active]);
+  }, [repoRoot, hash, active, ignoreCr]);
 
   // Whitespace changes the patch only; files and selection stay.
   const firstWs = useRef(true);
@@ -104,7 +107,7 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
     if (!hash || !loaded) return;
     let stale = false;
     api
-      .commitPatch(repoRoot, hash, ignoreWs)
+      .commitPatch(repoRoot, hash, ignoreWs, loaded.ignoreCr)
       .then((patch) => {
         if (stale) return;
         setLoaded((l) => (l && l.hash === hash ? { ...l, patches: splitPatch(patch.patch), truncated: patch.truncated } : l));
@@ -129,7 +132,7 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
     if (!hash || !file || !loaded?.truncated || loaded.patches.has(file.path) || extra.has(file.path)) return;
     let stale = false;
     api
-      .fileDiff(repoRoot, hash, file.path, file.oldPath, ignoreWs)
+      .fileDiff(repoRoot, hash, file.path, file.oldPath, ignoreWs, loaded.ignoreCr)
       .then((d) => !stale && setExtra((m) => new Map(m).set(file.path, parseHunks(d.patch))))
       .catch((e) => !stale && notify(te(errorMessage(e)), true));
     return () => {
@@ -301,10 +304,14 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
                 {file.oldPath && file.oldPath !== file.path && <span className="muted">{file.oldPath} → </span>}
                 {file.path}
               </span>
-              <span className="counts mono">
-                {file.additions !== null && <span className="add">+{file.additions}</span>}
-                {file.deletions !== null && <span className="del">−{file.deletions}</span>}
-              </span>
+              {file.eolOnly ? (
+                <span className="eol-badge" title={t("diff.eolOnlyNote")}>{t("diff.eolOnly")}</span>
+              ) : (
+                <span className="counts mono">
+                  {file.additions !== null && <span className="add">+{file.additions}</span>}
+                  {file.deletions !== null && <span className="del">−{file.deletions}</span>}
+                </span>
+              )}
               <div className="spacer" />
               <button className="btn ghost" onClick={() => navigator.clipboard.writeText(file.path).then(() => notify(t("viewer.pathCopied")))}>
                 <Copy size={15} /> {t("viewer.copyPath")}
@@ -325,7 +332,7 @@ export function CodeViewer({ repoRoot, commit, active, hasPrev, hasNext, onPrev,
             )}
             {file && v?.binary && <p className="viewer-note">{t("viewer.binary")}</p>}
             {file && v?.tooLarge && <p className="viewer-note">{t("viewer.tooLarge")}</p>}
-            {file && hunks && hunks.length === 0 && !v?.binary && <p className="viewer-note">{ignoreWs ? t("viewer.onlyWhitespace") : t("viewer.noContentChange")}</p>}
+            {file && hunks && hunks.length === 0 && !v?.binary && <p className="viewer-note">{file.eolOnly ? t("diff.eolOnlyNote") : ignoreWs ? t("viewer.onlyWhitespace") : t("viewer.noContentChange")}</p>}
             {file && fullFile && fullSegs ? (
               <FullFile segs={fullSegs} added={file.status === "deleted" ? new Set() : addedLines} />
             ) : (

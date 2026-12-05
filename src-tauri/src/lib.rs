@@ -114,18 +114,18 @@ async fn list_authors(repo: String, source: String) -> AppResult<Vec<Author>> {
 }
 
 #[tauri::command]
-async fn commit_stat(repo: String, hash: String) -> AppResult<Vec<FileStat>> {
-    blocking(move || history::commit_stat(&Git::new(&repo), &hash)).await
+async fn commit_stat(repo: String, hash: String, ignore_cr: bool) -> AppResult<Vec<FileStat>> {
+    blocking(move || history::commit_stat(&Git::new(&repo), &hash, ignore_cr)).await
 }
 
 #[tauri::command]
-async fn commit_diff(repo: String, hash: String) -> AppResult<CommitDiff> {
-    blocking(move || history::commit_diff(&Git::new(&repo), &hash)).await
+async fn commit_diff(repo: String, hash: String, ignore_cr: bool) -> AppResult<CommitDiff> {
+    blocking(move || history::commit_diff(&Git::new(&repo), &hash, ignore_cr)).await
 }
 
 #[tauri::command]
-async fn commit_files(repo: String, hash: String) -> AppResult<Vec<FileChange>> {
-    blocking(move || history::commit_files(&Git::new(&repo), &hash)).await
+async fn commit_files(repo: String, hash: String, ignore_cr: bool) -> AppResult<Vec<FileChange>> {
+    blocking(move || history::commit_files(&Git::new(&repo), &hash, ignore_cr)).await
 }
 
 #[tauri::command]
@@ -135,13 +135,14 @@ async fn file_diff(
     path: String,
     old_path: Option<String>,
     ignore_whitespace: bool,
+    ignore_cr: bool,
 ) -> AppResult<CommitDiff> {
-    blocking(move || history::file_diff(&Git::new(&repo), &hash, &path, old_path.as_deref(), ignore_whitespace)).await
+    blocking(move || history::file_diff(&Git::new(&repo), &hash, &path, old_path.as_deref(), ignore_whitespace, ignore_cr)).await
 }
 
 #[tauri::command]
-async fn commit_patch(repo: String, hash: String, ignore_whitespace: bool) -> AppResult<CommitDiff> {
-    blocking(move || history::commit_patch(&Git::new(&repo), &hash, ignore_whitespace)).await
+async fn commit_patch(repo: String, hash: String, ignore_whitespace: bool, ignore_cr: bool) -> AppResult<CommitDiff> {
+    blocking(move || history::commit_patch(&Git::new(&repo), &hash, ignore_whitespace, ignore_cr)).await
 }
 
 #[tauri::command]

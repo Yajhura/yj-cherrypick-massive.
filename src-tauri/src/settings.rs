@@ -19,6 +19,8 @@ pub struct Settings {
     pub language: String,
     /// Branch the Files tab opens on.
     pub explorer_branch: String,
+    /// Diffs hide changes made only of a CR at the end of a line (CRLF/LF).
+    pub ignore_cr_at_eol: bool,
 }
 
 const DEFAULT_TEMPLATE: &str = "cherry-pick/{target}/{date}-{time}";
@@ -33,6 +35,7 @@ impl Default for Settings {
             editor_command: "code".to_string(),
             language: "auto".to_string(),
             explorer_branch: "origin/develop".to_string(),
+            ignore_cr_at_eol: true,
         }
     }
 }

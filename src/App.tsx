@@ -37,6 +37,7 @@ const defaultSettings: Settings = {
   editorCommand: "code",
   language: "auto",
   explorerBranch: "origin/develop",
+  ignoreCrAtEol: true,
 };
 
 const extensions: Record<ExportFormat, string> = { xlsx: "xlsx", csv: "csv", markdown: "md", txt: "txt" };
@@ -173,7 +174,7 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
 
   const history = useBranchView(repo?.root ?? null, settings.ticketPattern, reloadKey);
   const { source, filters, selected, visible, safeIndex, active } = history;
-  const { detail, loading: detailLoading, error: detailError } = useCommitDetail(repo?.root ?? null, active, visible[safeIndex + 1] ?? null);
+  const { detail, loading: detailLoading, error: detailError } = useCommitDetail(repo?.root ?? null, active, visible[safeIndex + 1] ?? null, settings.ignoreCrAtEol);
 
   useEffect(() => {
     if (!repo || !explorerRev) return setFiles([]);
@@ -662,6 +663,7 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
             onPrev={() => setCodeList({ ...codeList, index: Math.max(0, codeList.index - 1) })}
             onNext={() => setCodeList({ ...codeList, index: Math.min(codeList.commits.length - 1, codeList.index + 1) })}
             notify={notify}
+            ignoreCr={settings.ignoreCrAtEol}
           />
         ) : (
           <CodeViewer
@@ -673,6 +675,7 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
             onPrev={() => history.setActiveIndex(Math.max(0, safeIndex - 1))}
             onNext={() => history.setActiveIndex(Math.min(visible.length - 1, safeIndex + 1))}
             notify={notify}
+            ignoreCr={settings.ignoreCrAtEol}
           />
         )}
       </div>

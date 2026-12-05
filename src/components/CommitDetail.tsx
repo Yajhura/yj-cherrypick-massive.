@@ -83,7 +83,9 @@ export function CommitDetail({ commit, stat, diff, loading, error, onViewCode }:
                 <bdi>{f.path}</bdi>
               </span>
               <span className="nums mono">
-                {f.additions === null ? (
+                {f.eolOnly ? (
+                  <span className="eol-badge" title={t("diff.eolOnlyNote")}>{t("diff.eolOnly")}</span>
+                ) : f.additions === null ? (
                   <span className="muted">{t("detail.binary")}</span>
                 ) : (
                   <>
