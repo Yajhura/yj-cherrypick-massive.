@@ -599,3 +599,40 @@ fn sessions_saved_before_author_and_date_still_load() {
     assert_eq!((s.items[0].author.as_str(), s.items[0].date.as_str()), ("", ""));
     assert_eq!(s.restore_to, None);
 }
+
+#[test]
+fn conflict_file_shows_target_commit_and_current_versions() {
+    use cherrypick_masive_lib::cherry_pick::conflict_file;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    let s = start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+
+    let c = conflict_file(&store, "a.txt").unwrap();
+    assert_eq!(c.path, "a.txt");
+    assert_eq!(c.target.as_deref(), Some("release\n"), "the target branch side");
+    assert_eq!(c.incoming.as_deref(), Some("develop\n"), "the picked commit side");
+    let working = c.working.as_deref().unwrap();
+    assert!(working.starts_with("<<<<<<< ") && working.contains("=======") && working.contains(">>>>>>> "), "{working}");
+    assert_eq!(c.first_conflict_line, Some(1));
+    assert_eq!(c.target_label, "origin/release");
+    assert!(c.incoming_label.starts_with(&conflicting[..7]) && c.incoming_label.contains("JIRA-1 edit a"), "{}", c.incoming_label);
+    assert!(!c.binary && !c.too_large);
+
+    // Resolved in the IDE: the current file has no markers left.
+    fs::write(Path::new(&s.worktree).join("a.txt"), "resolved\n").unwrap();
+    let c = conflict_file(&store, "a.txt").unwrap();
+    assert_eq!((c.working.as_deref(), c.first_conflict_line), (Some("resolved\n"), None));
+    assert_eq!(c.target.as_deref(), Some("release\n"));
+}
+
+#[test]
+fn conflict_file_only_reads_conflicted_files_of_a_paused_session() {
+    use cherrypick_masive_lib::cherry_pick::conflict_file;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    assert!(conflict_file(&store, "a.txt").is_err(), "no session");
+    start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    let err = conflict_file(&store, "b.txt").unwrap_err();
+    assert!(err.to_string().contains("not a conflicted file"), "{err}");
+    assert!(conflict_file(&store, "../outside.txt").is_err());
+}

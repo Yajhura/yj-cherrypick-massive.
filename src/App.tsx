@@ -611,6 +611,7 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
             error={sessionError}
             editorCommand={settings.editorCommand}
             onOpenEditor={(files) => api.openInEditor(session.worktree, files).catch((e) => setSessionError(fail(e)))}
+            onOpenConflict={(path) => api.openConflict(path).catch((e) => setSessionError(fail(e)))}
             onContinue={() => runSession(api.continueCherryPick)}
             onSkip={() => runSession(api.skipCommit)}
             onRetryPush={() => runSession(api.retryPush)}

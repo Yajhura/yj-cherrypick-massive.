@@ -136,6 +136,20 @@ export interface ConflictStatus {
   unresolved: string[];
 }
 
+/** A conflicted file of the paused session: target side, picked commit and current file. */
+export interface ConflictFile {
+  path: string;
+  target: string | null;
+  incoming: string | null;
+  working: string | null;
+  binary: boolean;
+  tooLarge: boolean;
+  /** 1-based line of the first `<<<<<<<` marker. */
+  firstConflictLine: number | null;
+  targetLabel: string;
+  incomingLabel: string;
+}
+
 export type Outcome = "pending" | "running" | "pushed" | "nothingApplied" | "aborted" | "failed";
 
 export interface QueueEntry {
@@ -230,6 +244,8 @@ export const api = {
   dismissQueue: () => invoke<void>("dismiss_queue"),
   removePendingCommits: (hashes: string[]) => invoke<Session>("remove_pending_commits", { hashes }),
   conflictStatus: () => invoke<ConflictStatus>("conflict_status"),
+  conflictFile: (path: string) => invoke<ConflictFile>("conflict_file", { path }),
+  openConflict: (path: string) => invoke<void>("open_conflict", { path }),
   startCherryPick: (request: { repo: string; target: string; branch: string; hashes: string[] }) =>
     invoke<Session>("start_cherry_pick", { request }),
   continueCherryPick: () => invoke<Session>("continue_cherry_pick"),

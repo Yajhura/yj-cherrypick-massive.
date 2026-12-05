@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{Manager, State};
 
-use cherry_pick::{ConflictStatus, Session, SessionStore, StartRequest};
+use cherry_pick::{ConflictFile, ConflictStatus, Session, SessionStore, StartRequest};
 use commits::{Author, Commit, CommitList, CommitQuery, Lookup};
 use error::{AppError, AppResult};
 use export::ExportFormat;
@@ -246,6 +246,24 @@ async fn dismiss_queue(paths: State<'_, AppPaths>) -> AppResult<()> {
 }
 
 #[tauri::command]
+async fn conflict_file(paths: State<'_, AppPaths>, path: String) -> AppResult<ConflictFile> {
+    blocking(with_session(&paths, move |store| cherry_pick::conflict_file(store, &path))).await
+}
+
+/// Opens a conflicted file of the paused session in the editor, at its first conflict.
+#[tauri::command]
+async fn open_conflict(paths: State<'_, AppPaths>, path: String) -> AppResult<()> {
+    let editor = SettingsStore::new(paths.settings.clone()).load().editor_command;
+    let session = SessionStore::new(paths.session.clone());
+    blocking(with_session(&paths, move |store| {
+        let file = cherry_pick::conflict_file(store, &path)?;
+        let worktree = session.load()?.map(|s| s.worktree).unwrap_or_default();
+        editor::open_at(&editor, &worktree, &file.path, file.first_conflict_line.unwrap_or(1))
+    }))
+    .await
+}
+
+#[tauri::command]
 fn open_in_editor(paths: State<'_, AppPaths>, path: String, files: Vec<String>) -> AppResult<()> {
     let editor = SettingsStore::new(paths.settings.clone()).load().editor_command;
     editor::open(&editor, &path, &files)
@@ -341,6 +359,8 @@ pub fn run() {
             current_session,
             remove_pending_commits,
             conflict_status,
+            conflict_file,
+            open_conflict,
             start_cherry_pick,
             continue_cherry_pick,
             skip_commit,

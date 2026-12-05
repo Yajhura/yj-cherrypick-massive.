@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, CircleCheck, CircleDashed, CircleMinus, CircleX, Code, Copy, LoaderCircle, OctagonAlert, SkipForward, TriangleAlert, Upload, X } from "lucide-react";
+import { ArrowRight, Check, CircleCheck, CircleDashed, CircleMinus, CircleX, Code, Copy, Eye, FileCode, LoaderCircle, OctagonAlert, SkipForward, TriangleAlert, Upload, X } from "lucide-react";
+import { ConflictViewer } from "./ConflictViewer";
 import { api, ConflictStatus, PickItem, Session } from "../api";
 import { progressOf } from "../basket";
 import { formatDate } from "./CommitList";
@@ -11,6 +12,8 @@ interface Props {
   error: string | null;
   editorCommand: string;
   onOpenEditor: (files: string[]) => void;
+  /** Opens one conflicted file in the editor at its first conflict. */
+  onOpenConflict: (path: string) => void;
   onContinue: () => void;
   onSkip: () => void;
   onAbort: () => void;
@@ -87,6 +90,8 @@ export function SessionPanel({ session, busy, error, editorCommand, ...actions }
   const short = current?.hash.slice(0, 8) ?? "";
   const paused = (state.kind === "conflict" || state.kind === "failed") && !busy;
   const check = useConflictCheck(state.kind === "conflict" && !busy, session.current);
+  // Conflicted file shown in the viewer.
+  const [viewing, setViewing] = useState<string | null>(null);
   const isVsCode = /^code(\.cmd|\.exe)?$/i.test(editorCommand.trim().split(/[\\/]/).pop() ?? "");
   const editorLabel = isVsCode ? t("session.openVsCode") : t("session.openEditor");
   const conflictFiles = state.kind === "conflict" ? state.files : [];
@@ -158,14 +163,23 @@ export function SessionPanel({ session, busy, error, editorCommand, ...actions }
               </span>
             </h2>
             <p>{t("session.conflictBody")}</p>
-            <ul aria-label={t("session.conflictedFiles")}>
+            <ul aria-label={t("session.conflictedFiles")} className="conflict-files">
               {state.files.map((f) => (
                 <li key={f} className="mono file-state">
                   {unresolved.has(f) ? <OctagonAlert size={13} color="var(--danger)" aria-label={t("session.fileUnresolved")} /> : <CircleCheck size={13} color="var(--ok)" aria-label={t("session.fileResolved")} />}
-                  {f}
+                  <span className="grow" title={f}>
+                    {f}
+                  </span>
+                  <button className="btn ghost" onClick={() => setViewing(f)} title={t("conflict.viewHint")}>
+                    <Eye size={14} /> {t("conflict.view")}
+                  </button>
+                  <button className="btn ghost" onClick={() => actions.onOpenConflict(f)} disabled={busy} title={t("conflict.openFileHint")}>
+                    <FileCode size={14} /> {t("conflict.openFile")}
+                  </button>
                 </li>
               ))}
             </ul>
+            <ConflictViewer path={viewing} onClose={() => setViewing(null)} onOpenInEditor={actions.onOpenConflict} />
             <p className={`resolve-state${check?.resolved ? " ok" : ""}`} aria-live="polite">
               {check === null ? t("session.checking") : check.resolved ? t("session.resolved") : t("session.stillMarkers", { count: check.unresolved.length })}
             </p>

@@ -12,7 +12,7 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - S7 "otro error es que los archivos aparece todo modificado cuando en realidad es 1 linea o 2 estos es mas por clrf rfc que sepa ayúdame con esto" — decision "Ignorar en los diffs y avisar (Recommended)": every diff ignores CR at end of line by default, with an option to turn it off; a file whose only change is line endings is marked "line endings only". The cherry-pick itself is not changed.
 
 ## Tasks
-- [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · see commit "feat(diff): ignore CR at end of line" (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
+- [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · 123be4b (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
 - [ ] T2 S5-S6 conflict viewer (stages/worktree file read, side-by-side blocks) + open file at line · inline · commit
 - [ ] T3 S3-S4 cherry-pick history store + Historial tab · inline · commit
 - [ ] T4 S1-S2 repo tabs · inline · commit
@@ -28,3 +28,4 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - L2 User decisions: (1) "Pestañas de repos arriba (Recommended)"; (2) "Tab nuevo 'Historial' (Recommended)"; (3+5) "Visor en la app + abrir en editor (Recommended)"; (4) "Ignorar en los diffs y avisar (Recommended)".
 - L3 Exploration evidence: no diff passes --ignore-cr-at-eol (history.rs:43,148-191); only -w from an unsaved Code-tab checkbox; conflicts keep paths only (cherry_pick.rs:41); no stage read command; editor.rs:52-66 has no line support; dismiss/abort delete session.json/queue.json (no history); session/queue are global in app data (lib.rs:327-334); open repo only in App state (App.tsx:79).
 - L4 T1 evidence: git 2.52 with --ignore-cr-at-eol drops EOL-only files from numstat/name-status/patch entirely, so EOL-only is detected as "has line counts without the flag, missing with it" (counts 0/0, eolOnly). New tests: viewer_test ignoring_cr_at_eol_* (3), settings default. UI (badge, Settings checkbox, note) compiled but not driven end to end.
+- L5 Slice boundary: T1 = slice 1 (123be4b, ~415 lines). Each following task is its own slice/commit.

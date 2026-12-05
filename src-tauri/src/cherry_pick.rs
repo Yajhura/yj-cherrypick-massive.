@@ -538,6 +538,79 @@ pub struct ConflictStatus {
     pub unresolved: Vec<String>,
 }
 
+/// One conflicted file seen three ways: the target branch, the picked commit and the
+/// worktree file as it is now (with conflict markers until the user resolves them).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictFile {
+    pub path: String,
+    /// Content on the target side (the worktree before this pick); `None` when absent there.
+    pub target: Option<String>,
+    /// Content in the picked commit; `None` when the commit deletes the file.
+    pub incoming: Option<String>,
+    /// Current worktree content; `None` when the file does not exist.
+    pub working: Option<String>,
+    pub binary: bool,
+    pub too_large: bool,
+    /// 1-based line of the first `<<<<<<<` marker in the current file.
+    pub first_conflict_line: Option<u32>,
+    pub target_label: String,
+    pub incoming_label: String,
+}
+
+/// Worktree files above this size are not loaded into the viewer.
+const MAX_WORKING_BYTES: u64 = 1024 * 1024;
+
+fn first_conflict_line(content: &str) -> Option<u32> {
+    content.lines().position(|l| l.starts_with("<<<<<<< ")).map(|i| i as u32 + 1)
+}
+
+/// Reads a conflicted file of the paused session; any other path is rejected.
+pub fn conflict_file(store: &SessionStore, path: &str) -> AppResult<ConflictFile> {
+    let session = store.active()?;
+    let SessionState::Conflict { files } = &session.state else {
+        return Err(AppError::Invalid("the session is not waiting on a conflict".into()));
+    };
+    if !files.iter().any(|f| f == path) {
+        return Err(AppError::Invalid(format!("not a conflicted file: {path}")));
+    }
+    let wt = session.worktree_git();
+    let item = session.items.get(session.current).ok_or_else(|| AppError::Invalid("no current commit".into()))?;
+    // Before this pick: still HEAD, unless the user already committed it in the IDE.
+    let base = session.pick_base.clone().unwrap_or_else(|| "HEAD".into());
+    let target = crate::history::blob(&wt, &base, path)?;
+    let incoming = crate::history::blob(&wt, &item.hash, path)?;
+
+    let file = wt.dir().join(path);
+    let mut too_large = [&target, &incoming].iter().any(|v| v.as_ref().is_some_and(|v| v.2));
+    let mut binary = [&target, &incoming].iter().any(|v| v.as_ref().is_some_and(|v| v.1));
+    let working = match fs::metadata(&file) {
+        Ok(meta) if meta.len() > MAX_WORKING_BYTES => {
+            too_large = true;
+            None
+        }
+        Ok(_) => {
+            let bytes = fs::read(&file)?;
+            binary |= bytes.iter().take(8000).any(|b| *b == 0);
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        }
+        Err(_) => None,
+    };
+    let text = |v: Option<String>| v.filter(|_| !binary && !too_large);
+    let working = text(working);
+    Ok(ConflictFile {
+        path: path.to_string(),
+        target: text(target.map(|v| v.0)),
+        incoming: text(incoming.map(|v| v.0)),
+        first_conflict_line: working.as_deref().and_then(first_conflict_line),
+        working,
+        binary,
+        too_large,
+        target_label: session.target.clone(),
+        incoming_label: format!("{} {}", &item.hash[..item.hash.len().min(7)], item.subject),
+    })
+}
+
 /// Checks the worktree the same way Continue does, without changing anything, so the
 /// app can tell the user when the conflict looks resolved.
 pub fn conflict_status(store: &SessionStore) -> AppResult<ConflictStatus> {

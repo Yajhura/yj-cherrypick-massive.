@@ -620,3 +620,19 @@ aside.detail[hidden] { display: none; }
 /* Files whose only change is line endings (CRLF/LF). */
 .eol-badge { flex: none; font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line, currentColor); color: var(--ink-muted); white-space: nowrap; }
 .field.check > span { display: flex; align-items: center; gap: 6px; color: inherit; }
+
+/* Conflict viewer */
+dialog.conflict-dialog { width: min(1400px, 96vw); height: 90vh; }
+.conflict-viewer { display: flex; flex-direction: column; height: 90vh; min-height: 0; }
+.conflict-viewer h2.path { margin: 0; font-size: 13px; font-weight: 600; }
+.conflict-bar { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.conflict-legend { display: flex; gap: 12px; margin: 0; font-size: 12px; min-width: 0; }
+.conflict-legend .legend { padding: 1px 8px; border-radius: var(--radius); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conflict-legend .legend.del { background: var(--del-bg); }
+.conflict-legend .legend.add { background: var(--add-bg); }
+.d-row.conflict-row.block-start { border-top: 2px solid var(--warn); }
+.d-row.conflict-row.current .num { color: var(--ink); font-weight: 600; }
+.d-row.conflict-line, .d-row.conflict-line .num { background: var(--warn-soft); }
+.conflict-files li { display: flex; align-items: center; gap: 6px; }
+.conflict-files li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.conflict-files li .btn { height: 24px; font-size: 12px; }
