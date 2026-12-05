@@ -16,7 +16,7 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - [x] T2 S5-S6 conflict viewer + open file at line · inline · 6e0ec16 (RED unresolved imports + missing conflictModel, GREEN cargo all pass, npm 44/44, tsc + vite build clean)
 - [x] T3 S3-S4 run history store + Runs tab (Alt+6) · gentle-ai-worker (context backstop) · d9198d5 (RED unresolved import + missing module; GREEN cargo 97 pass, npm 49/49, tsc + vite build clean, re-run by parent)
 - [x] T4 S1-S2 repo tabs · gentle-ai-worker · 5e9c326 (RED missing module + settings compile errors; GREEN cargo 98, npm 57/57, tsc + vite build clean, re-run by parent)
-- [ ] T5 docs (README, PRODUCT) and version 1.1.0 · inline · commit
+- [x] T5 docs (README, PRODUCT) and version 1.1.0 (package.json, package-lock, tauri.conf.json, Cargo.toml/lock) · inline · see last commit
 
 ## Log
 - L1 2026-10-28 user request (verbatim): "FEATURES PARA CHERRYPICK MASIVE
@@ -31,3 +31,5 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - L5 Slice boundary: T1 = slice 1 (123be4b, ~415 lines). Each following task is its own slice/commit.
 - L6 T2 evidence: conflict_file reads target side from pick_base (HEAD before the pick), incoming from the picked commit, working from the worktree; rejects paths not in the session's conflicted list. open_conflict uses editor::goto_args per editor family. UI (ConflictViewer dialog, buttons per file) compiled but not driven end to end. Context backstop reached after T2: T3/T4 go to workers.
 - L7 T3 evidence: record written at terminal states in cherry_pick.rs (finish nothing-applied, push, abort) keyed by run_id set at start; append replaces same id (retry push / abort after failed push update one record); dismiss and queue advance write nothing; history write failure only adds a session warning; cap 200. Tab named Runs/Ejecuciones because History is the commit history tab. Not verified end to end: UI expand, copy, confirm, reload. Known gap: a queue target whose session never started writes no record.
+- L8 T4 independent verify (risk item 6): S1 pass, S2 pass, behavior preserved, persistence pass; defect: shell Ctrl+Tab/Ctrl+O ignored open native modals (conflict viewer) and the unreadable-session notice only showed with no tabs. Fixed in 6db6fba with the suggested set_open_repos test (11/11). Advisory left open: open_repo and set_open_repos both read-modify-write settings.json; a tiny race window if both run at once.
+- L9 T5: README (Runs tab, repo tabs, conflict buttons, editor goto list, line-endings setting, history.json) and PRODUCT capabilities updated; version 1.1.0 in 5 files; cargo build --locked OK. Not tagged, not pushed, no release: user decision.

@@ -24,6 +24,9 @@ The app pushes the new branch when every commit is applied. You then open the pu
 | Code | Alt+3 | Read a commit file by file: folder tree, side by side or unified diff, word-level changes, change navigator. |
 | Branches | Alt+4 | Compare 2 to 4 branches side by side, each with its own filters and selection. |
 | Files | Alt+5 | Browse any branch's folders and files without checkout, see who changed each line (blame on hover), file history, find in file. |
+| Runs | Alt+6 | History of finished cherry-picks: date, repo, target, branch, result and the commits of each run, filtered by repo. |
+
+Several repositories can be open at once, each in its own tab above the app tabs. Switch with a click or Ctrl+Tab / Ctrl+Shift+Tab; each tab keeps its filters, selection and views. Open tabs are reopened on the next start. There is still one cherry-pick at a time: the tab of its repo shows a dot, and the Cherry-pick tab of any other repo links to it.
 
 Press **F1** in any tab to search a file by name or path.
 
@@ -36,7 +39,7 @@ Press **F1** in any tab to search a file by name or path.
 | Traceability | Always `git cherry-pick -x`, so each commit records its origin. |
 | Merges | Merge commits are shown but cannot be selected. |
 | Already there | Commits whose change exists in the target (patch-id or `-x` trailer) are flagged and can be removed in one click. Empty picks are skipped and reported. |
-| Conflicts | The run pauses and lists the files. Open them in your editor, resolve, then **Continue**, **Skip** or **Abort**. Continue stays disabled while conflict markers remain. |
+| Conflicts | The run pauses and lists the files. **View conflict** shows a file in the app: target branch and commit side by side for each conflict block, plus the current file and both full versions. **Open file** opens it in your editor at the first conflict. Resolve, then **Continue**, **Skip** or **Abort**. Continue stays disabled while conflict markers remain. |
 | Several targets | Targets run one after another. A conflict pauses only its target; aborting one moves on to the next. |
 | Result branch | Named from a template (`cherry-pick/{target}/{date}-{time}` by default). If the branch already exists, the app warns you and adds the commits on top, pushing without force. |
 | Restart safety | The session and the queue are saved; closing the app mid-run resumes it on the next start. |
@@ -61,11 +64,12 @@ Press **F1** in any tab to search a file by name or path.
 | Ticket pattern | `[A-Z]+-\d+` | Regex used to detect tickets in commit messages. |
 | Branch name template | `cherry-pick/{target}/{date}-{time}` | Placeholders: `{target}`, `{date}` (YYYYMMDD), `{time}` (HHmm), `{ticket}`. |
 | Explorer default branch | `origin/develop` | Branch the Files tab opens on; falls back to `origin/main`. |
-| Editor command | `code` | Used to open conflicts and worktrees. |
+| Editor command | `code` | Used to open conflicts and worktrees. **Open file** jumps to the conflict line in VS Code, Cursor, Windsurf, VSCodium, JetBrains IDEs, Sublime Text and Notepad++. |
+| Ignore line endings (CRLF/LF) in diffs | On | Lines that differ only by a CR at the end are not shown as changed; files whose only change is line endings are marked "line endings only". Cherry-picks are not affected. |
 | Language | Auto | English or Spanish. |
 | Git user of this repository | Your current git user | Name and email saved with `git config --local`; they sign the commits the cherry-pick creates. Shows whether the current one comes from the repo, global or nowhere. |
 
-Settings, the saved session and temporary worktrees live in `%APPDATA%\com.internal.cherrypickmasive`.
+Settings, the saved session, the run history (`history.json`) and temporary worktrees live in `%APPDATA%\com.internal.cherrypickmasive`.
 
 ## Development
 

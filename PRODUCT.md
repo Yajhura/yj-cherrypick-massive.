@@ -38,6 +38,10 @@ Unlike general git GUIs, it treats a batch of cherry-picks as one resumable sess
 - Files tab: browse any branch's folders and files without checkout, git blame on hover, file history, find in file; F1 searches files from any tab.
 - Git user (name, email) set per repository from Settings (`git config --local`).
 - A txt of hashes can be imported into the Cherry-pick list.
+- Several repositories open as tabs at the top; each keeps its own state and the open tabs are restored on start. One cherry-pick session at a time across all repos.
+- Runs tab: history of finished cherry-picks (date, repo, target, branch, result, commits), filtered by repo, stored in the app data folder.
+- Conflicts: view a conflicted file in the app (target vs commit side by side per block, current file, both versions) or open it in the editor at the first conflict.
+- Diffs ignore CR at end of line by default (setting); files changed only in line endings are marked "line endings only".
 - Selected commits export to a txt (`<hash>  # subject (author)`) that "Add by hash" reads back; text after `#` is ignored.
 - Undecided: auto-update distribution details (GitHub repo and signing key not provided yet).
 
