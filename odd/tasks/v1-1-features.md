@@ -13,7 +13,7 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 
 ## Tasks
 - [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · 123be4b (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
-- [ ] T2 S5-S6 conflict viewer (stages/worktree file read, side-by-side blocks) + open file at line · inline · commit
+- [x] T2 S5-S6 conflict viewer + open file at line · inline · 6e0ec16 (RED unresolved imports + missing conflictModel, GREEN cargo all pass, npm 44/44, tsc + vite build clean)
 - [ ] T3 S3-S4 cherry-pick history store + Historial tab · inline · commit
 - [ ] T4 S1-S2 repo tabs · inline · commit
 - [ ] T5 docs (README, PRODUCT) and version 1.1.0 · inline · commit
@@ -29,3 +29,4 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - L3 Exploration evidence: no diff passes --ignore-cr-at-eol (history.rs:43,148-191); only -w from an unsaved Code-tab checkbox; conflicts keep paths only (cherry_pick.rs:41); no stage read command; editor.rs:52-66 has no line support; dismiss/abort delete session.json/queue.json (no history); session/queue are global in app data (lib.rs:327-334); open repo only in App state (App.tsx:79).
 - L4 T1 evidence: git 2.52 with --ignore-cr-at-eol drops EOL-only files from numstat/name-status/patch entirely, so EOL-only is detected as "has line counts without the flag, missing with it" (counts 0/0, eolOnly). New tests: viewer_test ignoring_cr_at_eol_* (3), settings default. UI (badge, Settings checkbox, note) compiled but not driven end to end.
 - L5 Slice boundary: T1 = slice 1 (123be4b, ~415 lines). Each following task is its own slice/commit.
+- L6 T2 evidence: conflict_file reads target side from pick_base (HEAD before the pick), incoming from the picked commit, working from the worktree; rejects paths not in the session's conflicted list. open_conflict uses editor::goto_args per editor family. UI (ConflictViewer dialog, buttons per file) compiled but not driven end to end. Context backstop reached after T2: T3/T4 go to workers.
