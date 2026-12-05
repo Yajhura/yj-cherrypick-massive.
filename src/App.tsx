@@ -381,7 +381,8 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
   // Shell shortcuts; each workspace handles its own while it is the active one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog) return;
+      // Any open modal (Settings, a workspace's conflict viewer) keeps the current tab.
+      if (dialog || document.querySelector("dialog[open]")) return;
       if (e.key === "o" && e.ctrlKey) {
         e.preventDefault();
         browse();
@@ -401,18 +402,20 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
     </div>
   );
 
+  const sessionNotice = sessionLoadError && (
+    <div className="notice error" role="alert">
+      <TriangleAlert size={16} />
+      <span className="grow">{t("app.sessionUnreadable", { error: sessionLoadError })}</span>
+      <button className="btn" onClick={dismiss}>
+        {t("app.discardSession")}
+      </button>
+    </div>
+  );
+
   if (tabs.length === 0) {
     return (
       <>
-        {sessionLoadError && (
-          <div className="notice error" role="alert">
-            <TriangleAlert size={16} />
-            <span className="grow">{t("app.sessionUnreadable", { error: sessionLoadError })}</span>
-            <button className="btn" onClick={dismiss}>
-              {t("app.discardSession")}
-            </button>
-          </div>
-        )}
+        {sessionNotice}
         <StartScreen recents={settings.recentRepos} busy={openBusy} error={openError} onBrowse={browse} onOpen={openRepo} />
         {toastEl}
       </>
@@ -421,6 +424,7 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
 
   return (
     <div className="shell">
+      {sessionNotice}
       <RepoTabs
         roots={roots}
         active={activeRoot}

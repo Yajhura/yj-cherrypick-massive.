@@ -166,3 +166,12 @@ fn the_old_default_template_gains_the_time() {
     std::fs::write(&path, r#"{"recentRepos":[],"ticketPattern":"X-\d+","branchTemplate":"cherry-pick/{target}/{date}","editorCommand":"code"}"#).unwrap();
     assert_eq!(SettingsStore::new(path).load().branch_template, "cherry-pick/{target}/{date}-{time}");
 }
+
+#[test]
+fn set_open_repos_keeps_other_settings_and_drops_foreign_active() {
+    let mut s = Settings { ticket_pattern: r"X-\d+".into(), ..Settings::default() };
+    s.set_open_repos(&[r"C:\a".into(), "c:/A/".into(), r"C:\b".into()], Some(r"C:\z"));
+    assert_eq!(s.open_repos, vec![r"C:\a".to_string(), r"C:\b".to_string()]);
+    assert_eq!(s.active_repo, None);
+    assert_eq!(s.ticket_pattern, r"X-\d+");
+}

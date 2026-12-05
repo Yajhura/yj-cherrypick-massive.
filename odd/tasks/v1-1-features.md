@@ -15,7 +15,7 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · 123be4b (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
 - [x] T2 S5-S6 conflict viewer + open file at line · inline · 6e0ec16 (RED unresolved imports + missing conflictModel, GREEN cargo all pass, npm 44/44, tsc + vite build clean)
 - [x] T3 S3-S4 run history store + Runs tab (Alt+6) · gentle-ai-worker (context backstop) · d9198d5 (RED unresolved import + missing module; GREEN cargo 97 pass, npm 49/49, tsc + vite build clean, re-run by parent)
-- [ ] T4 S1-S2 repo tabs · inline · commit
+- [x] T4 S1-S2 repo tabs · gentle-ai-worker · 5e9c326 (RED missing module + settings compile errors; GREEN cargo 98, npm 57/57, tsc + vite build clean, re-run by parent)
 - [ ] T5 docs (README, PRODUCT) and version 1.1.0 · inline · commit
 
 ## Log
