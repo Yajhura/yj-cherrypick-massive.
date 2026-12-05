@@ -174,6 +174,29 @@ export interface QueueState {
   session: Session | null;
 }
 
+export type RunOutcome = "pushed" | "nothingToPush" | "pushFailed" | "aborted";
+
+export interface RunCommit {
+  hash: string;
+  subject: string;
+  author: string;
+  status: PickStatus;
+  newHash: string | null;
+}
+
+/** A finished cherry-pick run (one session or one queue target). */
+export interface RunRecord {
+  id: string;
+  /** RFC 3339 local time. */
+  finishedAt: string;
+  repo: string;
+  target: string;
+  branch: string;
+  outcome: RunOutcome;
+  pushError: string | null;
+  commits: RunCommit[];
+}
+
 export interface GitIdentity {
   name: string;
   email: string;
@@ -242,6 +265,9 @@ export const api = {
   advanceQueue: () => invoke<QueueState>("advance_queue"),
   currentQueue: () => invoke<QueueState | null>("current_queue"),
   dismissQueue: () => invoke<void>("dismiss_queue"),
+  listRuns: () => invoke<RunRecord[]>("list_runs"),
+  removeRun: (id: string) => invoke<void>("remove_run", { id }),
+  clearRuns: () => invoke<void>("clear_runs"),
   removePendingCommits: (hashes: string[]) => invoke<Session>("remove_pending_commits", { hashes }),
   conflictStatus: () => invoke<ConflictStatus>("conflict_status"),
   conflictFile: (path: string) => invoke<ConflictFile>("conflict_file", { path }),

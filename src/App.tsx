@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { Cherry, CircleCheck, Code, Columns3, FolderTree, History, OctagonAlert, Plus, TriangleAlert } from "lucide-react";
+import { Cherry, CircleCheck, Code, Columns3, FolderTree, History, ListChecks, OctagonAlert, Plus, TriangleAlert } from "lucide-react";
 import { api, Branch, Commit, errorMessage, ExportFormat, isSessionFinished, OpenedRepo, Queue, QueueState, Session, Settings } from "./api";
 import { addToBasket, Basket, columnBranch, emptyBasket, isQueueActive, loadIntoBasket, orderByDate, polledSession, progressOf, targetsDone } from "./basket";
 import { useBranchView, useCommitDetail } from "./hooks";
@@ -9,6 +9,7 @@ import { BranchPane } from "./components/BranchPane";
 import { BranchColumn } from "./components/BranchColumn";
 import { FilesTab } from "./components/FilesTab";
 import { FileSearch } from "./components/FileSearch";
+import { RunHistory } from "./components/RunHistory";
 import { explorerStart } from "./explorerModel";
 import { CommitDetail } from "./components/CommitDetail";
 import { Display, displayOf, SessionPanel } from "./components/SessionPanel";
@@ -20,7 +21,7 @@ import { StartScreen } from "./components/StartScreen";
 import { notifyInBackground } from "./notify";
 import { I18nProvider, useI18n } from "./i18n";
 
-type Tab = "history" | "cherry-pick" | "code" | "branches" | "files";
+type Tab = "history" | "cherry-pick" | "code" | "branches" | "files" | "runs";
 
 /** The Branches tab shows 2 to 4 columns. */
 const MIN_COLUMNS = 2;
@@ -263,6 +264,8 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
     notifyInBackground(t("notify.doneTitle"), queue ? t("queue.notifyBody", { pushed, total: queue.entries.length }) : doneKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doneKey]);
+  // Changes whenever a run (or a queue target) ends, so the Runs tab reloads its list.
+  const runsKey = `${session ? `${session.branch}:${session.state.kind}` : ""}|${queue ? queue.entries.map((e) => e.outcome).join(",") : ""}`;
 
   /** Puts commits in the Cherry-pick basket; resolves false when the user kept the current one. */
   const loadCommits = async (from: string, commits: Commit[]) => {
@@ -490,6 +493,9 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
       } else if (e.key === "5" && e.altKey) {
         e.preventDefault();
         setTab("files");
+      } else if (e.key === "6" && e.altKey) {
+        e.preventDefault();
+        setTab("runs");
       } else if (e.key === "Escape" && typing && e.target === searchRef.current) {
         listRef.current?.focus();
       }
@@ -570,6 +576,9 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
         </button>
         <button role="tab" id="tab-files" aria-controls="panel-files" aria-selected={tab === "files"} className="tab" onClick={() => setTab("files")} title="Alt+5 · F1">
           <FolderTree size={15} aria-hidden="true" /> {t("tabs.files")}
+        </button>
+        <button role="tab" id="tab-runs" aria-controls="panel-runs" aria-selected={tab === "runs"} className="tab" onClick={() => setTab("runs")} title="Alt+6">
+          <ListChecks size={15} aria-hidden="true" /> {t("tabs.runs")}
         </button>
       </div>
 
@@ -735,6 +744,9 @@ function Main({ settings, setSettings }: { settings: Settings; setSettings: (s: 
           onOpenCommit={openCommitByHash}
           notify={notify}
         />
+      </div>
+      <div id="panel-runs" role="tabpanel" aria-labelledby="tab-runs" hidden={tab !== "runs"} className="branches-panel">
+        <RunHistory active={tab === "runs"} refreshKey={runsKey} openRepo={repo.root} notify={notify} />
       </div>
       <FileSearch
         open={searchOpen}

@@ -7,6 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::git::Git;
 use crate::naming::validate_branch_name;
 use crate::repo;
+use crate::run_history::{RunHistoryStore, RunRecord};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +68,9 @@ pub struct Session {
     /// deleted: abort moves it back here, and nothing applied leaves it as it was.
     #[serde(default)]
     pub restore_to: Option<String>,
+    /// Identifies this run in the history; empty in sessions saved before it existed.
+    #[serde(default)]
+    pub run_id: String,
 }
 
 impl Session {
@@ -81,6 +85,19 @@ impl Session {
 
     fn worktree_git(&self) -> Git {
         Git::new(&self.worktree)
+    }
+}
+
+/// Writes (or updates) the history record of a session that reached an end state:
+/// completed (pushed, nothing applied, push failed) or aborted. A run that changes
+/// outcome later keeps its id, so it stays a single record. A failed write only adds
+/// a warning: the history never stops a run.
+fn record_run(store: &SessionStore, session: &mut Session) {
+    // The worktree path is unique per run, so it identifies sessions saved before run ids.
+    let id = if session.run_id.is_empty() { session.worktree.clone() } else { session.run_id.clone() };
+    let Some(record) = RunRecord::of(session, &id) else { return };
+    if let Err(e) = store.history().append(record) {
+        session.warnings.push(format!("could not save the run history: {e}"));
     }
 }
 
@@ -127,6 +144,11 @@ impl SessionStore {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+
+    /// The run history kept next to the session file.
+    pub fn history(&self) -> RunHistoryStore {
+        RunHistoryStore::beside(&self.path)
     }
 
     fn active(&self) -> AppResult<Session> {
@@ -313,7 +335,9 @@ pub fn start(store: &SessionStore, worktrees_root: &Path, req: StartRequest) -> 
             BranchBase::Local(tip) => Some(tip),
             _ => None,
         },
+        run_id: String::new(),
     };
+    session.run_id = format!("{}-{}", chrono::Local::now().format("%Y%m%d%H%M%S%f"), session.branch);
     store.save(&session)?;
     advance(store, &mut session)?;
     Ok(session)
@@ -381,6 +405,7 @@ fn finish(store: &SessionStore, session: &mut Session) -> AppResult<()> {
             let _ = Git::new(&session.repo).run(&["branch", "-D", &session.branch]);
         }
         session.state = SessionState::Completed { pushed: false, push_error: None, nothing_applied: true };
+        record_run(store, session);
         return store.save(session);
     }
     push(store, session)
@@ -401,6 +426,7 @@ fn push(store: &SessionStore, session: &mut Session) -> AppResult<()> {
         remove_worktree(session);
     }
     session.state = SessionState::Completed { pushed: push_error.is_none(), push_error, nothing_applied: false };
+    record_run(store, session);
     store.save(session)
 }
 
@@ -659,6 +685,7 @@ pub fn abort(store: &SessionStore) -> AppResult<Session> {
         session.warnings.push(format!("could not {verb} branch {}: {e}", session.branch));
     }
     session.state = SessionState::Aborted;
+    record_run(store, &mut session);
     store.clear()?;
     Ok(session)
 }

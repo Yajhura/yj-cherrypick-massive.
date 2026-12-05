@@ -636,3 +636,25 @@ dialog.conflict-dialog { width: min(1400px, 96vw); height: 90vh; }
 .conflict-files li { display: flex; align-items: center; gap: 6px; }
 .conflict-files li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .conflict-files li .btn { height: 24px; font-size: 12px; }
+
+/* Runs tab: finished cherry-pick runs */
+.runs { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.runs .branches-bar .spacer { flex: 1; }
+.runs-filter { display: inline-flex; align-items: center; gap: 6px; }
+.runs-filter select { max-width: 260px; }
+.run-row {
+  display: grid; grid-template-columns: 30px 130px minmax(100px, 0.8fr) minmax(120px, 1fr) minmax(160px, 1.4fr) 150px minmax(180px, 1.2fr) 30px;
+  align-items: center; gap: 8px; min-height: 36px; padding: 0 16px; border-bottom: 1px solid var(--line-soft);
+}
+.run-row.open { background: var(--pane-sunken); }
+.run-row .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.run-row .branch-cell { display: flex; align-items: center; gap: 4px; }
+.run-row .icon-btn { height: 26px; width: 26px; }
+.run-commits { padding: 8px 16px 12px 54px; border-bottom: 1px solid var(--line); background: var(--pane-sunken); }
+.run-commits table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.run-commits th { text-align: left; font-weight: 600; color: var(--ink-muted); padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.run-commits th:nth-child(1), .run-commits th:nth-child(5) { width: 90px; }
+.run-commits th:nth-child(3) { width: 160px; }
+.run-commits th:nth-child(4) { width: 130px; }
+.run-commits td { padding: 4px 8px; border-bottom: 1px solid var(--line-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-commits .error-text { margin-bottom: 6px; }

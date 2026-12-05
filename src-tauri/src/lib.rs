@@ -10,6 +10,7 @@ pub mod identity;
 pub mod naming;
 pub mod queue;
 pub mod repo;
+pub mod run_history;
 pub mod settings;
 
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ use git::Git;
 use queue::{QueueRequest, QueueState, QueueStore};
 use history::{CommitDiff, FileChange, FileStat, FileVersions};
 use repo::Branch;
+use run_history::RunRecord;
 use settings::{Settings, SettingsStore};
 
 struct AppPaths {
@@ -263,6 +265,24 @@ async fn open_conflict(paths: State<'_, AppPaths>, path: String) -> AppResult<()
     .await
 }
 
+/// Finished runs, newest first. Lock-free like `current_session`: writes are write-then-rename.
+#[tauri::command]
+async fn list_runs(paths: State<'_, AppPaths>) -> AppResult<Vec<RunRecord>> {
+    let history = SessionStore::new(paths.session.clone()).history();
+    blocking(move || Ok(history.list())).await
+}
+
+/// Takes the session lock so it never races with a run writing its record.
+#[tauri::command]
+async fn remove_run(paths: State<'_, AppPaths>, id: String) -> AppResult<()> {
+    blocking(with_session(&paths, move |store| store.history().remove(&id))).await
+}
+
+#[tauri::command]
+async fn clear_runs(paths: State<'_, AppPaths>) -> AppResult<()> {
+    blocking(with_session(&paths, |store: &SessionStore| store.history().clear())).await
+}
+
 #[tauri::command]
 fn open_in_editor(paths: State<'_, AppPaths>, path: String, files: Vec<String>) -> AppResult<()> {
     let editor = SettingsStore::new(paths.settings.clone()).load().editor_command;
@@ -371,6 +391,9 @@ pub fn run() {
             advance_queue,
             current_queue,
             dismiss_queue,
+            list_runs,
+            remove_run,
+            clear_runs,
             open_in_editor,
             export_commits,
         ])
