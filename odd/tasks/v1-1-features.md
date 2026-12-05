@@ -14,7 +14,7 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 ## Tasks
 - [x] T1 S7 line endings: --ignore-cr-at-eol in diffs + setting (default on) + "line endings only" mark · inline · 123be4b (RED compile failure, GREEN cargo 81/81, npm 41/41, tsc + vite build clean)
 - [x] T2 S5-S6 conflict viewer + open file at line · inline · 6e0ec16 (RED unresolved imports + missing conflictModel, GREEN cargo all pass, npm 44/44, tsc + vite build clean)
-- [ ] T3 S3-S4 cherry-pick history store + Historial tab · inline · commit
+- [x] T3 S3-S4 run history store + Runs tab (Alt+6) · gentle-ai-worker (context backstop) · d9198d5 (RED unresolved import + missing module; GREEN cargo 97 pass, npm 49/49, tsc + vite build clean, re-run by parent)
 - [ ] T4 S1-S2 repo tabs · inline · commit
 - [ ] T5 docs (README, PRODUCT) and version 1.1.0 · inline · commit
 
@@ -30,3 +30,4 @@ Branch: feat/v1.1-improvements (from main e557a1f) · Runners: `cargo test` (src
 - L4 T1 evidence: git 2.52 with --ignore-cr-at-eol drops EOL-only files from numstat/name-status/patch entirely, so EOL-only is detected as "has line counts without the flag, missing with it" (counts 0/0, eolOnly). New tests: viewer_test ignoring_cr_at_eol_* (3), settings default. UI (badge, Settings checkbox, note) compiled but not driven end to end.
 - L5 Slice boundary: T1 = slice 1 (123be4b, ~415 lines). Each following task is its own slice/commit.
 - L6 T2 evidence: conflict_file reads target side from pick_base (HEAD before the pick), incoming from the picked commit, working from the worktree; rejects paths not in the session's conflicted list. open_conflict uses editor::goto_args per editor family. UI (ConflictViewer dialog, buttons per file) compiled but not driven end to end. Context backstop reached after T2: T3/T4 go to workers.
+- L7 T3 evidence: record written at terminal states in cherry_pick.rs (finish nothing-applied, push, abort) keyed by run_id set at start; append replaces same id (retry push / abort after failed push update one record); dismiss and queue advance write nothing; history write failure only adds a session warning; cap 200. Tab named Runs/Ejecuciones because History is the commit history tab. Not verified end to end: UI expand, copy, confirm, reload. Known gap: a queue target whose session never started writes no record.
