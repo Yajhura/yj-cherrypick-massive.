@@ -370,6 +370,19 @@ const en = {
   "notify.failedTitle": "Cherry-pick stopped by an error",
   "notify.stopBody": "Commit {hash} needs you ({count} file(s) in conflict).",
   "notify.doneTitle": "Cherry-pick finished",
+  "repoTabs.label": "Open repositories",
+  "repoTabs.add": "Open another repository (Ctrl+O)",
+  "repoTabs.close": "Close {name}",
+  "repoTabs.switchHint": "{path} · Ctrl+Tab switches repositories",
+  "repoTabs.running": "Cherry-pick in progress",
+  "repoTabs.closeRunningTitle": "Close this repository?",
+  "repoTabs.closeRunningBody": "A cherry-pick is running in {name}. It keeps running in the background; open the repository again to continue it.",
+  "repoTabs.closeTab": "Close tab",
+  "repoTabs.reopenFailed": "Could not reopen {name}: {error}",
+  "repoTabs.otherRunning": "A cherry-pick is running in {name}",
+  "repoTabs.otherDone": "A finished cherry-pick in {name} is waiting for you to close it",
+  "repoTabs.otherBody": "Only one cherry-pick runs at a time. Finish it there before starting one in this repository.",
+  "repoTabs.goTo": "Go to {name}",
 };
 
 export type Key = keyof typeof en;
@@ -741,6 +754,19 @@ const es: Record<Key, string> = {
   "notify.failedTitle": "Cherry-pick detenido por un error",
   "notify.stopBody": "El commit {hash} te necesita ({count} archivo(s) en conflicto).",
   "notify.doneTitle": "Cherry-pick terminado",
+  "repoTabs.label": "Repositorios abiertos",
+  "repoTabs.add": "Abrir otro repositorio (Ctrl+O)",
+  "repoTabs.close": "Cerrar {name}",
+  "repoTabs.switchHint": "{path} · Ctrl+Tab cambia de repositorio",
+  "repoTabs.running": "Cherry-pick en curso",
+  "repoTabs.closeRunningTitle": "¿Cerrar este repositorio?",
+  "repoTabs.closeRunningBody": "Hay un cherry-pick en curso en {name}. Sigue en segundo plano; abre el repositorio de nuevo para continuarlo.",
+  "repoTabs.closeTab": "Cerrar pestaña",
+  "repoTabs.reopenFailed": "No se pudo volver a abrir {name}: {error}",
+  "repoTabs.otherRunning": "Hay un cherry-pick en curso en {name}",
+  "repoTabs.otherDone": "Un cherry-pick terminado en {name} espera a que lo cierres",
+  "repoTabs.otherBody": "Solo puede haber un cherry-pick a la vez. Termínalo allí antes de empezar otro en este repositorio.",
+  "repoTabs.goTo": "Ir a {name}",
 };
 
 export const messages: Record<Lang, Record<Key, string>> = { en, es };

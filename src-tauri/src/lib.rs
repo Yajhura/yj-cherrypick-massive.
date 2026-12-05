@@ -78,6 +78,15 @@ fn save_settings(paths: State<'_, AppPaths>, settings: Settings) -> AppResult<()
     SettingsStore::new(paths.settings.clone()).save(&settings)
 }
 
+/// Remembers the open repository tabs without touching the other settings.
+#[tauri::command]
+fn set_open_repos(paths: State<'_, AppPaths>, repos: Vec<String>, active: Option<String>) -> AppResult<()> {
+    let store = SettingsStore::new(paths.settings.clone());
+    let mut settings = store.load();
+    settings.set_open_repos(&repos, active.as_deref());
+    store.save(&settings)
+}
+
 #[tauri::command]
 async fn open_repo(paths: State<'_, AppPaths>, path: String) -> AppResult<OpenedRepo> {
     let settings_path = paths.settings.clone();
@@ -354,6 +363,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            set_open_repos,
             open_repo,
             fetch_repo,
             list_commits,

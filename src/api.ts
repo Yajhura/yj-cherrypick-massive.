@@ -22,6 +22,10 @@ export interface Settings {
   explorerBranch: string;
   /** Diffs hide changes made only of a CR at the end of a line (CRLF/LF). */
   ignoreCrAtEol: boolean;
+  /** Repository tabs left open, in tab order; reopened on startup. */
+  openRepos: string[];
+  /** The tab that was active, one of `openRepos`. */
+  activeRepo: string | null;
 }
 
 export interface Commit {
@@ -239,6 +243,7 @@ export function isSessionFinished(s: Session): boolean {
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  setOpenRepos: (repos: string[], active: string | null) => invoke<void>("set_open_repos", { repos, active }),
   openRepo: (path: string) => invoke<OpenedRepo>("open_repo", { path }),
   fetchRepo: (repo: string) => invoke<Branch[]>("fetch_repo", { repo }),
   listCommits: (repo: string, query: CommitQuery) => invoke<CommitList>("list_commits", { repo, query }),

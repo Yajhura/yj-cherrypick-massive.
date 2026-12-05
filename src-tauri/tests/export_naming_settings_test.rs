@@ -132,6 +132,31 @@ fn settings_written_before_language_existed_still_load() {
     assert_eq!(settings.explorer_branch, "origin/develop");
     assert_eq!(settings.language, "auto");
     assert!(settings.ignore_cr_at_eol, "line endings are ignored by default");
+    assert!(settings.open_repos.is_empty(), "no repository tabs before they existed");
+    assert_eq!(settings.active_repo, None);
+}
+
+#[test]
+fn open_repo_tabs_round_trip_without_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SettingsStore::new(dir.path().join("settings.json"));
+    let mut settings = store.load();
+    settings.add_recent("C:/kept");
+    settings.set_open_repos(
+        &["C:/a".to_string(), "c:\\A\\".to_string(), "C:/b".to_string()],
+        Some("c:\\B"),
+    );
+    assert_eq!(settings.open_repos, ["C:/a", "C:/b"]);
+    assert_eq!(settings.active_repo.as_deref(), Some("C:/b"), "the active tab is stored as it is listed");
+    store.save(&settings).unwrap();
+    let loaded = store.load();
+    assert_eq!(loaded, settings);
+    assert_eq!(loaded.recent_repos, ["C:/kept"], "tabs do not touch the recent list");
+
+    settings.set_open_repos(&["C:/a".to_string()], Some("C:/closed"));
+    assert_eq!(settings.active_repo, None, "an active repo that is not open is dropped");
+    settings.set_open_repos(&[], None);
+    assert!(settings.open_repos.is_empty());
 }
 
 #[test]

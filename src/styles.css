@@ -148,6 +148,20 @@ input[type="checkbox"]:disabled { border-color: var(--line); background-color: v
 
 /* Shell */
 .app { display: grid; grid-template-rows: 48px auto 1fr; height: 100%; }
+/* Repository tabs on top; only the active repo's workspace is shown below them. */
+.shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.shell > .app { min-height: 0; }
+.repo-tabs { display: flex; align-items: flex-end; gap: 2px; padding: 4px 8px 0; background: var(--pane-sunken); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.repo-tab { display: inline-flex; align-items: center; max-width: 240px; margin-bottom: -1px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--ink-muted); }
+.repo-tab:hover { color: var(--ink); background: var(--neutral-soft); }
+.repo-tab.active { background: var(--pane); border-color: var(--line); color: var(--ink); font-weight: 600; }
+.repo-tab-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 4px 0 12px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repo-tab-close, .repo-tab-add { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-right: 4px; border: 0; border-radius: 4px; background: none; color: var(--ink-muted); cursor: pointer; }
+.repo-tab-close:hover, .repo-tab-add:hover { background: var(--line-soft); color: var(--ink); }
+.repo-tab-add { width: 28px; height: 28px; margin: 0 0 2px 4px; }
+.repo-tab-add:disabled { cursor: default; opacity: 0.6; }
+.run-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.run-dot.alert { background: var(--danger); }
 [hidden] { display: none !important; }
 .toolbar {
   display: flex; align-items: center; gap: 8px; padding: 0 12px;
