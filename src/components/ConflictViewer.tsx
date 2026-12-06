@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Code, LoaderCircle, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Code, LoaderCircle, RefreshCw, WrapText, X } from "lucide-react";
 import { api, ConflictFile, errorMessage } from "../api";
 import { conflictRows, ConflictLine } from "../conflictModel";
 import { useI18n } from "../i18n";
@@ -11,13 +11,20 @@ interface Props {
   path: string | null;
   onClose: () => void;
   onOpenInEditor: (path: string) => void;
+  /** Re-merges the file in the target's line endings; resolves to the refreshed file. */
+  onResolveLineEndings: (path: string) => Promise<ConflictFile | null>;
+  /** False once the file was resolved in this pick, so manual edits are not replaced. */
+  canResolveEol: boolean;
+  resolving: boolean;
+  /** Outcome of the last line-ending resolution of this file. */
+  note: { text: string; error?: boolean } | null;
 }
 
 /**
  * A conflicted file of the paused session: target vs commit side by side for every
  * conflict block, the current worktree file, or either full version.
  */
-export function ConflictViewer({ path, onClose, onOpenInEditor }: Props) {
+export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEndings, canResolveEol, resolving, note }: Props) {
   const { t, te } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -184,6 +191,23 @@ export function ConflictViewer({ path, onClose, onOpenInEditor }: Props) {
                 <ArrowDown size={16} />
               </button>
             </div>
+            {file?.eolMismatch && canResolveEol && (
+              <button
+                className="btn"
+                onClick={() =>
+                  onResolveLineEndings(path).then((f) => {
+                    if (f) {
+                      setFile(f);
+                      setBlock(0);
+                    }
+                  })
+                }
+                disabled={resolving || loading}
+                title={t("conflict.resolveEolHint")}
+              >
+                {resolving ? <LoaderCircle size={15} className="spin" /> : <WrapText size={15} />} {t("conflict.resolveEol")}
+              </button>
+            )}
             <button className="btn ghost" onClick={() => setReloadKey((k) => k + 1)} disabled={loading} title={t("conflict.reload")}>
               {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} {t("conflict.reload")}
             </button>
@@ -212,6 +236,11 @@ export function ConflictViewer({ path, onClose, onOpenInEditor }: Props) {
           {error && (
             <p className="error-text" role="alert">
               {error}
+            </p>
+          )}
+          {note && (
+            <p className={note.error ? "error-text" : "eol-note"} role="status">
+              {note.text}
             </p>
           )}
           <div className="viewer-scroll" ref={bodyRef}>

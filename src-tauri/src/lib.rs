@@ -261,6 +261,13 @@ async fn conflict_file(paths: State<'_, AppPaths>, path: String) -> AppResult<Co
     blocking(with_session(&paths, move |store| cherry_pick::conflict_file(store, &path))).await
 }
 
+/// Re-merges a conflicted file after converting base, target and commit to the target's
+/// line endings; real conflicts keep their markers.
+#[tauri::command]
+async fn resolve_line_endings(paths: State<'_, AppPaths>, path: String) -> AppResult<ConflictFile> {
+    blocking(with_session(&paths, move |store| cherry_pick::resolve_line_endings(store, &path))).await
+}
+
 /// Opens a conflicted file of the paused session in the editor, at its first conflict.
 #[tauri::command]
 async fn open_conflict(paths: State<'_, AppPaths>, path: String) -> AppResult<()> {
@@ -390,6 +397,7 @@ pub fn run() {
             remove_pending_commits,
             conflict_status,
             conflict_file,
+            resolve_line_endings,
             open_conflict,
             start_cherry_pick,
             continue_cherry_pick,

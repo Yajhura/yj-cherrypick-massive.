@@ -152,6 +152,8 @@ export interface ConflictFile {
   firstConflictLine: number | null;
   targetLabel: string;
   incomingLabel: string;
+  /** Text file with a base, whose target and commit sides use different line endings. */
+  eolMismatch: boolean;
 }
 
 export type Outcome = "pending" | "running" | "pushed" | "nothingApplied" | "aborted" | "failed";
@@ -276,6 +278,8 @@ export const api = {
   conflictStatus: () => invoke<ConflictStatus>("conflict_status"),
   conflictFile: (path: string) => invoke<ConflictFile>("conflict_file", { path }),
   openConflict: (path: string) => invoke<void>("open_conflict", { path }),
+  /** Re-merges a conflicted file with both sides in the target's line endings. */
+  resolveLineEndings: (path: string) => invoke<ConflictFile>("resolve_line_endings", { path }),
   startCherryPick: (request: { repo: string; target: string; branch: string; hashes: string[] }) =>
     invoke<Session>("start_cherry_pick", { request }),
   continueCherryPick: () => invoke<Session>("continue_cherry_pick"),

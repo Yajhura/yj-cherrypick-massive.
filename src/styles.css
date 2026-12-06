@@ -659,6 +659,7 @@ dialog.conflict-dialog { width: min(1400px, 96vw); height: 90vh; }
 .conflict-files li { display: flex; align-items: center; gap: 6px; }
 .conflict-files li .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .conflict-files li .btn { height: 24px; font-size: 12px; }
+.eol-note { font-weight: 600; color: var(--ok); margin: 4px 0; }
 
 /* Runs tab: finished cherry-pick runs */
 .runs { display: flex; flex-direction: column; min-height: 0; height: 100%; }
