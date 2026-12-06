@@ -1,10 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Code, LoaderCircle, RefreshCw, WrapText, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Code, LoaderCircle, Maximize2, Minimize2, RefreshCw, Search, WrapText, X } from "lucide-react";
 import { api, ConflictFile, errorMessage } from "../api";
-import { conflictRows, ConflictLine } from "../conflictModel";
+import { compareCells, compareSummary, conflictCells, conflictRows, conflictSides, ConflictLine, findHits, rangesByCell, SearchCell } from "../conflictModel";
+import { buildRows, languageFor, parseHunks, Reveal, Row, Segment, toSplit } from "../diffModel";
+import { highlightLines } from "../highlight";
 import { useI18n } from "../i18n";
+import { cellMarks, CodeText, DiffView, SearchMarks } from "./DiffView";
 
-type View = "sides" | "current" | "target" | "incoming";
+type View = "conflicts" | "compare" | "current";
+
+const MAX_PREF = "cpm.conflictMaximized";
+
+function readMaximized(): boolean {
+  try {
+    return window.localStorage.getItem(MAX_PREF) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeMaximized(on: boolean) {
+  try {
+    window.localStorage.setItem(MAX_PREF, on ? "1" : "0");
+  } catch {
+    // The preference is a convenience.
+  }
+}
 
 interface Props {
   /** Conflicted file to show; `null` keeps the viewer closed. */
@@ -20,20 +41,38 @@ interface Props {
   note: { text: string; error?: boolean } | null;
 }
 
+/** Highlighted segments keyed by the line number of each side line. */
+function segsByLine(lines: ConflictLine[], language: string | null): Map<number, Segment[]> {
+  const segs = highlightLines(lines.map((l) => l.text).join("\n"), language);
+  return new Map(lines.map((l, i) => [l.line, segs[i] ?? []]));
+}
+
 /**
- * A conflicted file of the paused session: target vs commit side by side for every
- * conflict block, the current worktree file, or either full version.
+ * A conflicted file of the paused session: the conflict blocks side by side, the whole
+ * target vs the whole commit, or the current worktree file. Highlighted, searchable and
+ * optionally full screen.
  */
 export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEndings, canResolveEol, resolving, note }: Props) {
   const { t, te } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<ConflictFile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [view, setView] = useState<View>("sides");
+  const [view, setView] = useState<View>("conflicts");
   const [block, setBlock] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [patch, setPatch] = useState<string | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [reveal, setReveal] = useState<Map<string, Reveal>>(new Map());
+  const [query, setQuery] = useState("");
+  const [hit, setHit] = useState(0);
+  const [maximized, setMaximizedState] = useState(readMaximized);
+  const setMaximized = (on: boolean) => {
+    setMaximizedState(on);
+    writeMaximized(on);
+  };
 
   useEffect(() => {
     const el = ref.current;
@@ -61,19 +100,66 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
   useEffect(() => {
     if (!path) {
       setFile(null);
-      setView("sides");
+      setView("conflicts");
       setBlock(0);
+      setQuery("");
+      setHit(0);
     }
-  }, [path]);
+    setPatch(null);
+    setCompareError(null);
+    setReveal(new Map());
+  }, [path, reloadKey]);
 
+  const textual = file != null && !file.binary && !file.tooLarge;
+
+  // The compare patch is read once per file and reload, the first time it is shown.
+  useEffect(() => {
+    if (!path || view !== "compare" || !textual || patch !== null) return;
+    let stale = false;
+    setCompareError(null);
+    api
+      .conflictCompare(path)
+      .then((p) => !stale && setPatch(p))
+      .catch((e) => !stale && setCompareError(te(errorMessage(e))));
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, view, textual, patch]);
+
+  const language = path ? languageFor(path) : null;
   const parsed = useMemo(() => (file?.working != null ? conflictRows(file.working) : null), [file]);
   const blocks = parsed?.blocks ?? [];
 
-  const goTo = (index: number) => {
-    setBlock(index);
-    const attr = view === "sides" ? `[data-block="${index}"]` : `[data-line="${blocks[index]?.markerLine}"]`;
-    bodyRef.current?.querySelector(attr)?.scrollIntoView({ block: "center" });
-  };
+  // Highlighting: each side of the conflict view is highlighted as a file of its own.
+  const sideSegs = useMemo(() => {
+    if (!parsed || view !== "conflicts") return null;
+    const { left, right } = conflictSides(parsed.rows);
+    return { left: segsByLine(left, language), right: segsByLine(right, language) };
+  }, [parsed, view, language]);
+  const currentSegs = useMemo(() => (file?.working != null && view === "current" ? highlightLines(file.working, language) : null), [file, view, language]);
+  const currentLines = useMemo(() => (currentSegs ? currentSegs.map((l) => l.map((s) => s.text).join("")) : []), [currentSegs]);
+  const oldSegs = useMemo(() => (textual && view === "compare" ? highlightLines(file.target ?? "", language) : null), [file, textual, view, language]);
+  const newSegs = useMemo(() => (textual && view === "compare" ? highlightLines(file.incoming ?? "", language) : null), [file, textual, view, language]);
+
+  const hunks = useMemo(() => (patch !== null ? parseHunks(patch) : null), [patch]);
+  const compareRows = useMemo((): Row[] => {
+    if (!hunks || !newSegs) return [];
+    const lines = newSegs.map((l) => l.map((s) => s.text).join(""));
+    if (hunks.length > 0) return buildRows(hunks, lines, reveal);
+    // No differences: both sides are the same file.
+    return lines.map((text, i): Row => ({ type: "line", id: `0:${i}`, line: { kind: "ctx", text, oldNo: i + 1, newNo: i + 1 } }));
+  }, [hunks, newSegs, reveal]);
+  const summary = useMemo(() => (hunks ? compareSummary(hunks) : null), [hunks]);
+
+  const onReveal = useCallback((key: string, side: "top" | "bottom", count: number) => {
+    setReveal((all) => {
+      const next = new Map(all);
+      const r = next.get(key) ?? { top: 0, bottom: 0 };
+      next.set(key, { ...r, [side]: r[side] + count });
+      return next;
+    });
+  }, []);
 
   // Lines inside a block, marker lines included, for the current-file view.
   const conflictLines = useMemo(() => {
@@ -88,11 +174,39 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
     return set;
   }, [parsed, file]);
 
-  const cell = (line: ConflictLine | null, kind: string) =>
+  // Search runs over the cells of the current view.
+  const cells = useMemo((): SearchCell[] => {
+    if (!textual) return [];
+    if (view === "conflicts") return parsed ? conflictCells(parsed.rows) : [];
+    if (view === "compare") return compareCells(toSplit(compareRows));
+    return currentLines.map((text, i) => ({ row: String(i + 1), keys: [String(i + 1)], text }));
+  }, [textual, view, parsed, compareRows, currentLines]);
+  const hits = useMemo(() => findHits(cells, query), [cells, query]);
+  const current = hits.length > 0 ? Math.min(hit, hits.length - 1) : -1;
+  const search = useMemo((): SearchMarks => ({ ranges: rangesByCell(hits), current: hits[current] ?? null }), [hits, current]);
+
+  useEffect(() => {
+    const h = hits[current];
+    if (!h) return;
+    const attr = view === "conflicts" ? "data-srow" : view === "compare" ? "data-row" : "data-line";
+    bodyRef.current?.querySelector(`[${attr}="${h.row}"]`)?.scrollIntoView({ block: "center" });
+  }, [hits, current, view]);
+
+  const step = (delta: number) => hits.length > 0 && setHit((current + delta + hits.length) % hits.length);
+
+  const goTo = (index: number) => {
+    setBlock(index);
+    const attr = view === "conflicts" ? `[data-block="${index}"]` : `[data-line="${blocks[index]?.markerLine}"]`;
+    bodyRef.current?.querySelector(attr)?.scrollIntoView({ block: "center" });
+  };
+
+  const cell = (line: ConflictLine | null, kind: string, key: string, segs: Map<number, Segment[]> | undefined) =>
     line ? (
       <>
         <span className="num">{line.line}</span>
-        <span className={`cell code ${kind}`}>{line.text}</span>
+        <span className={`cell ${kind}`}>
+          <CodeText text={line.text} segs={segs?.get(line.line)} {...cellMarks(search, key)} />
+        </span>
       </>
     ) : (
       <>
@@ -101,27 +215,10 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
       </>
     );
 
-  const fullText = (content: string | null | undefined, marked?: Set<number>) =>
-    content == null ? (
-      <p className="viewer-note">{t("conflict.missing")}</p>
-    ) : (
-      <div className="diff-table full" role="table">
-        {content
-          .replace(/\n$/, "")
-          .split("\n")
-          .map((text, i) => (
-            <div key={i} data-line={i + 1} className={`d-row${marked?.has(i + 1) ? " conflict-line" : ""}`} role="row">
-              <span className="num">{i + 1}</span>
-              <span className="cell code">{text.replace(/\r$/, "")}</span>
-            </div>
-          ))}
-      </div>
-    );
-
   let body: React.ReactNode = null;
-  if (file && (file.binary || file.tooLarge)) {
+  if (file && !textual) {
     body = <p className="viewer-note">{file.binary ? t("conflict.binary") : t("conflict.tooLarge")}</p>;
-  } else if (file && view === "sides") {
+  } else if (file && view === "conflicts") {
     body = !parsed ? (
       <p className="viewer-note">{t("conflict.missing")}</p>
     ) : (
@@ -131,17 +228,17 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
           {parsed.rows.map((r, i) => {
             if (r.kind === "same") {
               return (
-                <div key={i} className="d-row" role="row">
-                  {cell(r, "")}
-                  {cell(r, "")}
+                <div key={i} data-srow={i} className="d-row" role="row">
+                  {cell(r, "", `${i}|L`, sideSegs?.left)}
+                  {cell(r, "", `${i}|R`, sideSegs?.right)}
                 </div>
               );
             }
             const first = i === 0 || parsed.rows[i - 1].kind !== "conflict" || (parsed.rows[i - 1] as { block: number }).block !== r.block;
             return (
-              <div key={i} data-block={first ? r.block : undefined} className={`d-row conflict-row${first ? " block-start" : ""}${r.block === block ? " current" : ""}`} role="row">
-                {cell(r.left, "del")}
-                {cell(r.right, "add")}
+              <div key={i} data-srow={i} data-block={first ? r.block : undefined} className={`d-row conflict-row${first ? " block-start" : ""}${r.block === block ? " current" : ""}`} role="row">
+                {cell(r.left, "del", `${i}|L`, sideSegs?.left)}
+                {cell(r.right, "add", `${i}|R`, sideSegs?.right)}
               </div>
             );
           })}
@@ -149,28 +246,60 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
       </>
     );
   } else if (file && view === "current") {
-    body = fullText(file.working, conflictLines);
-  } else if (file && view === "target") {
-    body = fullText(file.target);
-  } else if (file && view === "incoming") {
-    body = fullText(file.incoming);
+    body =
+      file.working == null ? (
+        <p className="viewer-note">{t("conflict.missing")}</p>
+      ) : (
+        <div className="diff-table full" role="table">
+          {currentLines.map((text, i) => (
+            <div key={i} data-line={i + 1} className={`d-row${conflictLines.has(i + 1) ? " conflict-line" : ""}`} role="row">
+              <span className="num">{i + 1}</span>
+              <span className="cell">
+                <CodeText text={text} segs={currentSegs?.[i]} {...cellMarks(search, String(i + 1))} />
+              </span>
+            </div>
+          ))}
+        </div>
+      );
+  } else if (file && view === "compare") {
+    if (compareError) body = null;
+    else if (patch === null) body = <p className="viewer-note"><LoaderCircle size={14} className="spin" /></p>;
+    else {
+      const same = hunks?.length === 0;
+      body = (
+        <>
+          {same && <p className="viewer-note">{file.target !== file.incoming ? t("conflict.eolOnlyDiff") : t("conflict.noDiff")}</p>}
+          <DiffView rows={compareRows} mode="split" oldSegs={oldSegs} newSegs={newSegs} currentRow={null} onReveal={onReveal} search={search} />
+        </>
+      );
+    }
   }
 
   const views: { id: View; label: string }[] = [
-    { id: "sides", label: t("conflict.viewSides") },
+    { id: "conflicts", label: t("conflict.viewConflicts") },
+    { id: "compare", label: t("conflict.viewCompare") },
     { id: "current", label: t("conflict.viewCurrent") },
-    { id: "target", label: t("conflict.viewTarget") },
-    { id: "incoming", label: t("conflict.viewIncoming") },
   ];
 
   return (
     <dialog
       ref={ref}
-      className="conflict-dialog"
+      className={`conflict-dialog${maximized ? " maximized" : ""}`}
       aria-labelledby="conflict-title"
       onCancel={(e) => {
         e.preventDefault();
         onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.key.toLowerCase() === "f" && e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          searchRef.current?.focus();
+          searchRef.current?.select();
+        } else if (e.key === "F3") {
+          e.preventDefault();
+          step(e.shiftKey ? -1 : 1);
+        }
       }}
     >
       {path && (
@@ -180,17 +309,54 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
               {path}
             </h2>
             <div className="spacer" />
-            <div className="change-nav" role="group" aria-label={t("conflict.blocks")}>
-              <button className="btn icon-btn" onClick={() => goTo(block - 1)} disabled={blocks.length === 0 || block <= 0} aria-label={t("conflict.prev")} title={t("conflict.prev")}>
-                <ArrowUp size={16} />
-              </button>
-              <span className="mono" aria-live="polite">
-                {blocks.length === 0 ? t("conflict.noneShort") : t("conflict.blockOf", { n: block + 1, total: blocks.length })}
+            <div className="find-box" role="search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                ref={searchRef}
+                className="input"
+                aria-label={t("conflict.search")}
+                placeholder={`${t("conflict.search")} (Ctrl+F)`}
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setHit(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    step(e.shiftKey ? -1 : 1);
+                  } else if (e.key === "Escape" && query) {
+                    // The first Esc clears the search; the next one closes the viewer.
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuery("");
+                    setHit(0);
+                  }
+                }}
+              />
+              <span className="muted mono" aria-live="polite">
+                {query ? (hits.length > 0 ? t("conflict.findCount", { current: current + 1, total: hits.length }) : t("files.noMatches")) : ""}
               </span>
-              <button className="btn icon-btn" onClick={() => goTo(block + 1)} disabled={blocks.length === 0 || block >= blocks.length - 1} aria-label={t("conflict.next")} title={t("conflict.next")}>
-                <ArrowDown size={16} />
+              <button className="btn ghost icon-btn" onClick={() => step(-1)} disabled={hits.length === 0} aria-label={t("files.prev")} title={`${t("files.prev")} (Shift+Enter, Shift+F3)`}>
+                <ChevronUp size={14} />
+              </button>
+              <button className="btn ghost icon-btn" onClick={() => step(1)} disabled={hits.length === 0} aria-label={t("files.next")} title={`${t("files.next")} (Enter, F3)`}>
+                <ChevronDown size={14} />
               </button>
             </div>
+            {view !== "compare" && (
+              <div className="change-nav" role="group" aria-label={t("conflict.blocks")}>
+                <button className="btn icon-btn" onClick={() => goTo(block - 1)} disabled={blocks.length === 0 || block <= 0} aria-label={t("conflict.prev")} title={t("conflict.prev")}>
+                  <ArrowUp size={16} />
+                </button>
+                <span className="mono" aria-live="polite">
+                  {blocks.length === 0 ? t("conflict.noneShort") : t("conflict.blockOf", { n: block + 1, total: blocks.length })}
+                </span>
+                <button className="btn icon-btn" onClick={() => goTo(block + 1)} disabled={blocks.length === 0 || block >= blocks.length - 1} aria-label={t("conflict.next")} title={t("conflict.next")}>
+                  <ArrowDown size={16} />
+                </button>
+              </div>
+            )}
             {file?.eolMismatch && canResolveEol && (
               <button
                 className="btn"
@@ -214,6 +380,15 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
             <button className="btn" onClick={() => onOpenInEditor(path)}>
               <Code size={15} /> {t("conflict.openFile")}
             </button>
+            <button
+              className="btn icon-btn"
+              onClick={() => setMaximized(!maximized)}
+              aria-pressed={maximized}
+              aria-label={maximized ? t("conflict.restore") : t("conflict.maximize")}
+              title={maximized ? t("conflict.restore") : t("conflict.maximize")}
+            >
+              {maximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
             <button className="btn icon-btn" onClick={onClose} aria-label={t("common.close")} title={t("common.close")}>
               <X size={16} />
             </button>
@@ -221,21 +396,29 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
           <div className="conflict-bar">
             <div className="segmented" role="tablist" aria-label={t("conflict.view")}>
               {views.map((v) => (
-                <button key={v.id} role="tab" aria-selected={view === v.id} className={`btn ghost${view === v.id ? " on" : ""}`} onClick={() => setView(v.id)}>
+                <button key={v.id} role="tab" aria-selected={view === v.id} className={`btn ghost${view === v.id ? " on" : ""}`} onClick={() => {
+                    setView(v.id);
+                    setHit(0);
+                  }}>
                   {v.label}
                 </button>
               ))}
             </div>
-            {file && view === "sides" && (
+            {file && view !== "current" && (
               <p className="conflict-legend">
                 <span className="legend del">{t("conflict.left", { label: file.targetLabel })}</span>
                 <span className="legend add">{t("conflict.right", { label: file.incomingLabel })}</span>
               </p>
             )}
+            {view === "compare" && textual && summary && (
+              <p className="compare-summary mono" role="status">
+                {t("conflict.compareSummary", { target: summary.onlyTarget, commit: summary.onlyCommit })}
+              </p>
+            )}
           </div>
-          {error && (
+          {(error || (view === "compare" && compareError)) && (
             <p className="error-text" role="alert">
-              {error}
+              {error ?? compareError}
             </p>
           )}
           {note && (

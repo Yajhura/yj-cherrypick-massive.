@@ -647,6 +647,13 @@ aside.detail[hidden] { display: none; }
 /* Conflict viewer */
 dialog.conflict-dialog { width: min(1400px, 96vw); height: 90vh; }
 .conflict-viewer { display: flex; flex-direction: column; height: 90vh; min-height: 0; }
+dialog.conflict-dialog.maximized { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; border: 0; border-radius: 0; }
+dialog.conflict-dialog.maximized .conflict-viewer { height: 100vh; }
+.find-box { display: flex; align-items: center; gap: 4px; flex: none; color: var(--ink-muted); }
+.find-box .input { width: 200px; height: 26px; }
+.find-box .muted { min-width: 56px; font-size: 11px; text-align: center; }
+.find-hit.current-hit { background: var(--accent); color: var(--pane); }
+.compare-summary { margin: 0; font-size: 12px; color: var(--ink-muted); }
 .conflict-viewer h2.path { margin: 0; font-size: 13px; font-weight: 600; }
 .conflict-bar { display: flex; align-items: center; gap: 16px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .conflict-legend { display: flex; gap: 12px; margin: 0; font-size: 12px; min-width: 0; }

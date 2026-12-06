@@ -16,6 +16,21 @@ interface Props {
   /** Row id of the change the toolbar navigation points at. */
   currentRow: string | null;
   onReveal: (key: string, side: "top" | "bottom", count: number) => void;
+  /** Search matches per cell (`<row id>|L` or `|R`, split mode only) and the current one. */
+  search?: SearchMarks;
+}
+
+export interface SearchMarks {
+  ranges: Map<string, Range[]>;
+  /** Cell keys and range of the current match. */
+  current: { keys: string[]; start: number; end: number } | null;
+}
+
+/** Matches and current match of one cell. */
+export function cellMarks(search: SearchMarks | undefined, key: string): { hits?: Range[]; current?: Range } {
+  if (!search) return {};
+  const c = search.current;
+  return { hits: search.ranges.get(key), current: c && c.keys.includes(key) ? [c.start, c.end] : undefined };
 }
 
 /** Word-level ranges for each deleted/added line paired with a counterpart. */
@@ -46,20 +61,36 @@ function wordRanges(rows: Row[]): Map<DiffLine, Range[]> {
   return ranges;
 }
 
-function Code({ line, segs, ranges }: { line: DiffLine; segs: Segment[] | undefined; ranges: Range[] | undefined }) {
-  // Highlighting comes from the file; if it does not match the patch line, show the text plain.
-  const base = segs && segs.map((s) => s.text).join("") === line.text ? segs : [{ text: line.text, cls: "" }];
-  const parts = markRanges(base, ranges ?? []);
+const withClass = (segs: Segment[], ranges: Range[] | undefined, cls: string): Segment[] =>
+  ranges && ranges.length > 0 ? markRanges(segs, ranges).map((p) => ({ text: p.text, cls: p.changed ? `${p.cls} ${cls}`.trim() : p.cls })) : segs;
+
+/**
+ * A highlighted line of code with word changes, search matches and the current match.
+ * Highlighting comes from the file; if it does not match the text, the text is shown plain.
+ */
+export function CodeText({ text, segs, word, hits, current }: { text: string; segs: Segment[] | undefined; word?: Range[]; hits?: Range[]; current?: Range }) {
+  const base = segs && segs.map((s) => s.text).join("") === text ? segs : [{ text, cls: "" }];
+  const parts = withClass(withClass(withClass(base, word, "word"), hits, "find-hit"), current ? [current] : undefined, "current-hit");
   return (
     <span className="code">
-      {parts.map((p, i) => (
-        <span key={i} className={`${p.cls}${p.changed ? " word" : ""}` || undefined}>
-          {p.text}
-        </span>
-      ))}
-      {line.text === "" && " "}
+      {parts.map((p, i) =>
+        /find-hit/.test(p.cls) ? (
+          <mark key={i} className={p.cls}>
+            {p.text}
+          </mark>
+        ) : (
+          <span key={i} className={p.cls || undefined}>
+            {p.text}
+          </span>
+        ),
+      )}
+      {text === "" && " "}
     </span>
   );
+}
+
+function Code({ line, segs, ranges, marks }: { line: DiffLine; segs: Segment[] | undefined; ranges: Range[] | undefined; marks?: { hits?: Range[]; current?: Range } }) {
+  return <CodeText text={line.text} segs={segs} word={ranges} hits={marks?.hits} current={marks?.current} />;
 }
 
 function Gap({ row, onReveal }: { row: Extract<Row, { type: "gap" }>; onReveal: Props["onReveal"] }) {
@@ -95,7 +126,7 @@ function Num({ n }: { n: number | null }) {
 }
 
 /** The diff of one file, unified or side by side, with expandable context. */
-export const DiffView = memo(function DiffView({ rows, mode, oldSegs, newSegs, currentRow, onReveal }: Props) {
+export const DiffView = memo(function DiffView({ rows, mode, oldSegs, newSegs, currentRow, onReveal, search }: Props) {
   const ranges = useMemo(() => wordRanges(rows), [rows]);
   const split = useMemo(() => (mode === "split" ? toSplit(rows) : null), [rows, mode]);
   const segsOf = (line: DiffLine) => (line.kind === "del" ? oldSegs?.[(line.oldNo ?? 0) - 1] : newSegs?.[(line.newNo ?? 0) - 1]);
@@ -111,7 +142,7 @@ export const DiffView = memo(function DiffView({ rows, mode, oldSegs, newSegs, c
               <>
                 <Num n={which === "left" ? line.oldNo : line.newNo} />
                 <span className={`cell ${line.kind === "ctx" ? "" : line.kind}`}>
-                  <Code line={line} segs={segsOf(line)} ranges={ranges.get(line)} />
+                  <Code line={line} segs={segsOf(line)} ranges={ranges.get(line)} marks={cellMarks(search, `${r.id}|${which === "left" ? "L" : "R"}`)} />
                 </span>
               </>
             ) : (

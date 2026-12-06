@@ -796,3 +796,51 @@ fn resolve_line_endings_rejects_files_it_cannot_fix_and_leaves_them_unchanged() 
     assert_eq!(fs::read(&file).unwrap(), before);
     assert!(staged_conflict(Path::new(&s.worktree), "n.txt"));
 }
+
+// ---- S11: compare target vs commit -------------------------------------------------
+
+/// Removed and added lines of a unified patch, headers left out.
+fn changed(patch: &str) -> (Vec<String>, Vec<String>) {
+    let body = patch.lines().skip_while(|l| !l.starts_with("@@"));
+    let (mut del, mut add) = (Vec::new(), Vec::new());
+    for l in body {
+        let l = l.trim_end_matches('\r');
+        if let Some(t) = l.strip_prefix('-') {
+            del.push(t.to_string());
+        } else if let Some(t) = l.strip_prefix('+') {
+            add.push(t.to_string());
+        }
+    }
+    (del, add)
+}
+
+#[test]
+fn conflict_compare_shows_only_the_real_change_when_ignoring_line_endings() {
+    use cherrypick_masive_lib::cherry_pick::conflict_compare;
+    let (_f, store, _s) = eol_setup("b");
+
+    let patch = conflict_compare(&store, "a.txt", true).unwrap();
+    assert_eq!(changed(&patch), (vec!["b".to_string()], vec!["B".to_string()]), "{patch}");
+    let context: Vec<&str> = patch.lines().filter(|l| l.starts_with(' ')).map(|l| l.trim_end_matches('\r')).collect();
+    assert_eq!(context, [" a", " c", " d"], "the whole file is in the patch: {patch}");
+
+    let patch = conflict_compare(&store, "a.txt", false).unwrap();
+    let (del, add) = changed(&patch);
+    assert_eq!(del, ["a", "b", "c", "d"], "every CRLF line differs: {patch}");
+    assert_eq!(add, ["a", "B", "c", "d"], "{patch}");
+}
+
+#[test]
+fn conflict_compare_only_reads_conflicted_files_of_a_paused_session() {
+    use cherrypick_masive_lib::cherry_pick::conflict_compare;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    assert!(conflict_compare(&store, "a.txt", true).is_err(), "no session");
+    start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    let err = conflict_compare(&store, "b.txt", true).unwrap_err();
+    assert!(err.to_string().contains("not a conflicted file"), "{err}");
+    assert!(conflict_compare(&store, "../outside.txt", true).is_err());
+
+    let patch = conflict_compare(&store, "a.txt", true).unwrap();
+    assert_eq!(changed(&patch), (vec!["release".to_string()], vec!["develop".to_string()]), "{patch}");
+}

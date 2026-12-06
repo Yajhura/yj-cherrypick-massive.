@@ -277,6 +277,8 @@ export const api = {
   removePendingCommits: (hashes: string[]) => invoke<Session>("remove_pending_commits", { hashes }),
   conflictStatus: () => invoke<ConflictStatus>("conflict_status"),
   conflictFile: (path: string) => invoke<ConflictFile>("conflict_file", { path }),
+  /** Unified patch of the whole target side vs the whole commit, with every line as context. */
+  conflictCompare: (path: string) => invoke<string>("conflict_compare", { path }),
   openConflict: (path: string) => invoke<void>("open_conflict", { path }),
   /** Re-merges a conflicted file with both sides in the target's line endings. */
   resolveLineEndings: (path: string) => invoke<ConflictFile>("resolve_line_endings", { path }),

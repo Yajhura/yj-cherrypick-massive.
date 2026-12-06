@@ -261,6 +261,14 @@ async fn conflict_file(paths: State<'_, AppPaths>, path: String) -> AppResult<Co
     blocking(with_session(&paths, move |store| cherry_pick::conflict_file(store, &path))).await
 }
 
+/// Whole target side vs whole picked commit of a conflicted file, as a unified patch,
+/// honoring the ignore-line-endings setting.
+#[tauri::command]
+async fn conflict_compare(paths: State<'_, AppPaths>, path: String) -> AppResult<String> {
+    let ignore_cr = SettingsStore::new(paths.settings.clone()).load().ignore_cr_at_eol;
+    blocking(with_session(&paths, move |store| cherry_pick::conflict_compare(store, &path, ignore_cr))).await
+}
+
 /// Re-merges a conflicted file after converting base, target and commit to the target's
 /// line endings; real conflicts keep their markers.
 #[tauri::command]
@@ -397,6 +405,7 @@ pub fn run() {
             remove_pending_commits,
             conflict_status,
             conflict_file,
+            conflict_compare,
             resolve_line_endings,
             open_conflict,
             start_cherry_pick,

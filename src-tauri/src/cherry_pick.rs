@@ -798,6 +798,23 @@ pub fn conflict_file(store: &SessionStore, path: &str) -> AppResult<ConflictFile
     })
 }
 
+/// Unified patch of the whole target side vs the whole picked commit of a conflicted
+/// file, with enough context to show every line. With `ignore_cr`, lines that differ
+/// only by a CR at the end are unchanged. Any other path is rejected.
+pub fn conflict_compare(store: &SessionStore, path: &str, ignore_cr: bool) -> AppResult<String> {
+    let session = session_with_conflicted(store, path)?;
+    let wt = session.worktree_git();
+    let item = session.items.get(session.current).ok_or_else(|| AppError::Invalid("no current commit".into()))?;
+    // The same target side as `conflict_file`.
+    let base = session.pick_base.clone().unwrap_or_else(|| "HEAD".into());
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U100000"];
+    if ignore_cr {
+        args.push("--ignore-cr-at-eol");
+    }
+    args.extend([base.as_str(), item.hash.as_str(), "--", path]);
+    wt.run(&args)
+}
+
 /// Checks the worktree the same way Continue does, without changing anything, so the
 /// app can tell the user when the conflict looks resolved.
 pub fn conflict_status(store: &SessionStore) -> AppResult<ConflictStatus> {
