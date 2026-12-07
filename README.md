@@ -121,4 +121,6 @@ cd src-tauri && cargo test    # backend, against real temporary git repositories
 - Auto-update and signed releases.
 - Cleaning up worktrees left behind by an interrupted run.
 
+The full list of proposed features is in [`odd/backlog.md`](odd/backlog.md).
+
 Windows only for now.
