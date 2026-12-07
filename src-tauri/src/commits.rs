@@ -195,6 +195,7 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
     let re = ticket_regex(ticket_pattern)?;
     let mut found = Lookup { commits: Vec::new(), unknown: Vec::new(), merges: Vec::new() };
     let mut hashes: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     // Everything after `#` on a line is a comment, as in the txt the app exports.
     let text: String = text.lines().map(|l| l.split('#').next().unwrap_or("")).collect::<Vec<_>>().join("
 ");
@@ -207,7 +208,7 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
             None
         };
         match full {
-            Some(h) if !hashes.contains(&h) => hashes.push(h),
+            Some(h) if seen.insert(h.clone()) => hashes.push(h),
             Some(_) => {}
             None => found.unknown.push(token.to_string()),
         }
@@ -215,15 +216,20 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
     if hashes.is_empty() {
         return Ok(found);
     }
-    let mut args = vec!["log".to_string(), "--no-walk=unsorted".into(), log_format()];
-    args.extend(hashes.iter().cloned());
-    args.push("--".into());
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    for c in parse_log(&git.run(&args)?, &re) {
-        if c.is_merge {
-            found.merges.push(c.short_hash);
-        } else {
-            found.commits.push(c);
+    // Windows caps a command line at 32,767 characters (~790 full hashes), so git log
+    // gets the hashes in batches; --no-walk=unsorted keeps the input order in each.
+    const BATCH: usize = 400;
+    let format = log_format();
+    for chunk in hashes.chunks(BATCH) {
+        let mut args = vec!["log", "--no-walk=unsorted", format.as_str()];
+        args.extend(chunk.iter().map(String::as_str));
+        args.push("--");
+        for c in parse_log(&git.run(&args)?, &re) {
+            if c.is_merge {
+                found.merges.push(c.short_hash);
+            } else {
+                found.commits.push(c);
+            }
         }
     }
     Ok(found)

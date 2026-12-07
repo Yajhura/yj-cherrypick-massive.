@@ -317,3 +317,39 @@ fn finds_which_commits_are_already_in_a_target() {
 
     assert_eq!(found, [same, picked, base]);
 }
+
+/// 900 full hashes do not fit in one Windows command line (32,767 chars), so the
+/// lookup must not pass them all to a single git command.
+#[test]
+fn looks_up_hundreds_of_hashes_at_once() {
+    use cherrypick_masive_lib::commits::lookup_commits;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let f = Fixture::new();
+    // fast-import writes 900 commits in one process.
+    let mut stream = String::new();
+    for i in 1..=900 {
+        let msg = format!("bulk {i}");
+        stream.push_str(&format!(
+            "commit refs/heads/bulk\nmark :{i}\ncommitter A <a@example.com> {} +0000\ndata {}\n{msg}\n",
+            1_700_000_000 + i,
+            msg.len()
+        ));
+        if i == 1 {
+            stream.push_str("from refs/heads/main\n");
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git").current_dir(&f.repo).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let hashes = f.git(&["rev-list", "--max-count=900", "bulk"]);
+    assert_eq!(hashes.lines().count(), 900);
+
+    let found = lookup_commits(&Git::new(&f.repo), &hashes, PATTERN).unwrap();
+
+    assert_eq!(found.commits.len(), 900);
+    assert!(found.unknown.is_empty());
+    let first: Vec<&str> = hashes.lines().take(2).collect();
+    assert_eq!([found.commits[0].hash.as_str(), found.commits[1].hash.as_str()], [first[0], first[1]], "input order is kept");
+}
