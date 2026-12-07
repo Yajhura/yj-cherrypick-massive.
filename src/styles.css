@@ -733,9 +733,11 @@ dialog.conflict-dialog.maximized .conflict-viewer { height: 100vh; }
 .run-commits .error-text { margin-bottom: 6px; }
 
 /* Export menu: each format offers the selected commits or every visible one */
-.menu.export-menu { min-width: 380px; }
-.export-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px; padding: 2px 4px; }
-.export-row .export-format { display: flex; align-items: center; gap: 8px; padding: 6px 6px; white-space: nowrap; }
+/* The menu grows to fit the longest format name; rows share one grid so the columns line up. */
+.menu.export-menu { width: max-content; max-width: 90vw; display: grid; grid-template-columns: max-content max-content max-content; column-gap: 8px; }
+.export-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.export-row .export-format { display: flex; align-items: center; gap: 8px; padding: 6px 8px; white-space: nowrap; }
+.export-row .export-format svg { flex: none; }
 .menu .export-row button { width: auto; white-space: nowrap; }
 .menu .export-row button:disabled { color: var(--ink-muted); cursor: default; background: none; opacity: 0.6; }
 
