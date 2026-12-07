@@ -7,6 +7,7 @@ use crate::error::{AppError, AppResult};
 use crate::git::Git;
 use crate::naming::validate_branch_name;
 use crate::repo;
+use crate::run_history::{RunHistoryStore, RunRecord};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +68,9 @@ pub struct Session {
     /// deleted: abort moves it back here, and nothing applied leaves it as it was.
     #[serde(default)]
     pub restore_to: Option<String>,
+    /// Identifies this run in the history; empty in sessions saved before it existed.
+    #[serde(default)]
+    pub run_id: String,
 }
 
 impl Session {
@@ -81,6 +85,19 @@ impl Session {
 
     fn worktree_git(&self) -> Git {
         Git::new(&self.worktree)
+    }
+}
+
+/// Writes (or updates) the history record of a session that reached an end state:
+/// completed (pushed, nothing applied, push failed) or aborted. A run that changes
+/// outcome later keeps its id, so it stays a single record. A failed write only adds
+/// a warning: the history never stops a run.
+fn record_run(store: &SessionStore, session: &mut Session) {
+    // The worktree path is unique per run, so it identifies sessions saved before run ids.
+    let id = if session.run_id.is_empty() { session.worktree.clone() } else { session.run_id.clone() };
+    let Some(record) = RunRecord::of(session, &id) else { return };
+    if let Err(e) = store.history().append(record) {
+        session.warnings.push(format!("could not save the run history: {e}"));
     }
 }
 
@@ -127,6 +144,11 @@ impl SessionStore {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+
+    /// The run history kept next to the session file.
+    pub fn history(&self) -> RunHistoryStore {
+        RunHistoryStore::beside(&self.path)
     }
 
     fn active(&self) -> AppResult<Session> {
@@ -313,7 +335,9 @@ pub fn start(store: &SessionStore, worktrees_root: &Path, req: StartRequest) -> 
             BranchBase::Local(tip) => Some(tip),
             _ => None,
         },
+        run_id: String::new(),
     };
+    session.run_id = format!("{}-{}", chrono::Local::now().format("%Y%m%d%H%M%S%f"), session.branch);
     store.save(&session)?;
     advance(store, &mut session)?;
     Ok(session)
@@ -381,6 +405,7 @@ fn finish(store: &SessionStore, session: &mut Session) -> AppResult<()> {
             let _ = Git::new(&session.repo).run(&["branch", "-D", &session.branch]);
         }
         session.state = SessionState::Completed { pushed: false, push_error: None, nothing_applied: true };
+        record_run(store, session);
         return store.save(session);
     }
     push(store, session)
@@ -401,6 +426,7 @@ fn push(store: &SessionStore, session: &mut Session) -> AppResult<()> {
         remove_worktree(session);
     }
     session.state = SessionState::Completed { pushed: push_error.is_none(), push_error, nothing_applied: false };
+    record_run(store, session);
     store.save(session)
 }
 
@@ -538,6 +564,257 @@ pub struct ConflictStatus {
     pub unresolved: Vec<String>,
 }
 
+/// One conflicted file seen three ways: the target branch, the picked commit and the
+/// worktree file as it is now (with conflict markers until the user resolves them).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictFile {
+    pub path: String,
+    /// Content on the target side (the worktree before this pick); `None` when absent there.
+    pub target: Option<String>,
+    /// Content in the picked commit; `None` when the commit deletes the file.
+    pub incoming: Option<String>,
+    /// Current worktree content; `None` when the file does not exist.
+    pub working: Option<String>,
+    pub binary: bool,
+    pub too_large: bool,
+    /// 1-based line of the first `<<<<<<<` marker in the current file.
+    pub first_conflict_line: Option<u32>,
+    pub target_label: String,
+    pub incoming_label: String,
+    /// The target and the commit use different line endings in a text file that has a
+    /// base, target and commit version, so `resolve_line_endings` can re-merge it.
+    pub eol_mismatch: bool,
+}
+
+/// Worktree files above this size are not loaded into the viewer.
+const MAX_WORKING_BYTES: u64 = 1024 * 1024;
+
+fn first_conflict_line(content: &str) -> Option<u32> {
+    content.lines().position(|l| l.starts_with("<<<<<<< ")).map(|i| i as u32 + 1)
+}
+
+/// The active session, when it is paused on a conflict that includes `path`.
+fn session_with_conflicted(store: &SessionStore, path: &str) -> AppResult<Session> {
+    let session = store.active()?;
+    let SessionState::Conflict { files } = &session.state else {
+        return Err(AppError::Invalid("the session is not waiting on a conflict".into()));
+    };
+    if !files.iter().any(|f| f == path) {
+        return Err(AppError::Invalid(format!("not a conflicted file: {path}")));
+    }
+    Ok(session)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Eol {
+    Lf,
+    Crlf,
+}
+
+/// The line ending a version uses: CRLF when more lines end in `\r\n` than in a bare
+/// `\n` (a mixed file counts by majority, a tie counts as LF); `None` without any newline.
+fn eol_of(bytes: &[u8]) -> Option<Eol> {
+    let (mut crlf, mut lf) = (0usize, 0usize);
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\n' {
+            if i > 0 && bytes[i - 1] == b'\r' {
+                crlf += 1;
+            } else {
+                lf += 1;
+            }
+        }
+    }
+    match (crlf, lf) {
+        (0, 0) => None,
+        (c, l) if c > l => Some(Eol::Crlf),
+        _ => Some(Eol::Lf),
+    }
+}
+
+/// Rewrites every line ending as `eol`; a lone `\r` not followed by `\n` is kept.
+fn with_eol(bytes: &[u8], eol: Eol) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + bytes.len() / 16);
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+            continue;
+        }
+        if *b == b'\n' && eol == Eol::Crlf {
+            out.push(b'\r');
+        }
+        out.push(*b);
+    }
+    out
+}
+
+fn looks_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(8000).any(|b| *b == 0)
+}
+
+/// Object ids of the index stages of an unmerged path: base (:1:), target (:2:), commit (:3:).
+fn unmerged_stages(wt: &Git, path: &str) -> AppResult<[Option<String>; 3]> {
+    let mut stages: [Option<String>; 3] = Default::default();
+    let out = wt.run(&["ls-files", "-u", "-z", "--", &format!(":(literal){path}")])?;
+    for entry in out.split('\0') {
+        let Some((meta, name)) = entry.split_once('\t') else { continue };
+        let mut parts = meta.split(' ');
+        let (_, oid, stage) = (parts.next(), parts.next(), parts.next());
+        if name != path {
+            continue;
+        }
+        if let (Some(oid), Some(Ok(n @ 1..=3))) = (oid, stage.map(str::parse::<usize>)) {
+            stages[n - 1] = Some(oid.to_string());
+        }
+    }
+    Ok(stages)
+}
+
+/// Why a conflicted file cannot have its line endings resolved, or the target's line ending.
+enum EolCheck {
+    Mismatch { target: Eol, stages: [String; 3] },
+    NoBase,
+    Binary,
+    Same,
+}
+
+/// Compares the line endings of the target (:2:) and commit (:3:) stages. Line endings
+/// are ASCII bytes, so git's lossy text output counts them exactly.
+fn eol_check(wt: &Git, path: &str) -> AppResult<EolCheck> {
+    let [Some(base), Some(ours), Some(theirs)] = unmerged_stages(wt, path)? else {
+        return Ok(EolCheck::NoBase);
+    };
+    let read = |oid: &str| wt.run(&["cat-file", "blob", oid]);
+    let (b, o, t) = (read(&base)?, read(&ours)?, read(&theirs)?);
+    if [&b, &o, &t].iter().any(|v| looks_binary(v.as_bytes())) {
+        return Ok(EolCheck::Binary);
+    }
+    Ok(match (eol_of(o.as_bytes()), eol_of(t.as_bytes())) {
+        (Some(target), Some(commit)) if target != commit => EolCheck::Mismatch { target, stages: [base, ours, theirs] },
+        _ => EolCheck::Same,
+    })
+}
+
+/// Temporary files that are removed when dropped, whatever happens in between.
+struct TempFiles(Vec<PathBuf>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// Re-merges a conflicted text file whose target and commit sides only disagree on line
+/// endings (or not only): base, target and commit are converted to the target's line
+/// endings and merged with `git merge-file`. No side is chosen: real conflicts keep
+/// their markers and the file stays unmerged; a clean result is added to the index.
+pub fn resolve_line_endings(store: &SessionStore, path: &str) -> AppResult<ConflictFile> {
+    let session = session_with_conflicted(store, path)?;
+    let wt = session.worktree_git();
+    if !pick_in_progress(&wt)? {
+        return Err(AppError::Invalid("no cherry-pick in progress".into()));
+    }
+    let (eol, stages) = match eol_check(&wt, path)? {
+        EolCheck::Mismatch { target, stages } => (target, stages),
+        EolCheck::NoBase => return Err(AppError::Invalid(format!("the file has no common base to merge from: {path}"))),
+        EolCheck::Binary => return Err(AppError::Invalid(format!("binary file: {path}"))),
+        EolCheck::Same => return Err(AppError::Invalid(format!("no line ending difference to resolve in: {path}"))),
+    };
+    let item = session.items.get(session.current).ok_or_else(|| AppError::Invalid("no current commit".into()))?;
+
+    // Temp copies go in the worktree's private git dir, never in the worktree itself.
+    let git_dir = PathBuf::from(wt.run(&["rev-parse", "--absolute-git-dir"])?.trim());
+    let in_git_dir = Git::new(&git_dir);
+    let mut temps = TempFiles(Vec::new());
+    for oid in &stages {
+        // unpack-file writes the raw blob bytes, without any text conversion.
+        let name = in_git_dir.run(&["unpack-file", oid])?;
+        let file = git_dir.join(name.trim());
+        temps.0.push(file.clone());
+        let bytes = fs::read(&file)?;
+        fs::write(&file, with_eol(&bytes, eol))?;
+    }
+    let [base, ours, theirs] = [0, 1, 2].map(|i| temps.0[i].to_string_lossy().into_owned());
+    let short = &item.hash[..item.hash.len().min(7)];
+    let incoming_label = format!("{short} ({})", item.subject);
+    let base_label = format!("parent of {short} ({})", item.subject);
+    // Without -p the merged result is written over `ours`, keeping its bytes intact.
+    let merged = wt.output(&["merge-file", "-L", "HEAD", "-L", &base_label, "-L", &incoming_label, &ours, &base, &theirs])?;
+    let result = with_eol(&fs::read(&temps.0[1])?, eol);
+    let conflicts = !merged.success;
+    if conflicts && !String::from_utf8_lossy(&result).lines().any(|l| l.starts_with("<<<<<<< ")) {
+        // A failure that is not a conflict: leave the file as it was.
+        return Err(AppError::Git { args: "merge-file".into(), stderr: merged.stderr.trim().to_string() });
+    }
+    drop(temps);
+    fs::write(wt.dir().join(path), &result)?;
+    if !conflicts {
+        wt.run(&["add", "--", &format!(":(literal){path}")])?;
+    }
+    conflict_file(store, path)
+}
+
+/// Reads a conflicted file of the paused session; any other path is rejected.
+pub fn conflict_file(store: &SessionStore, path: &str) -> AppResult<ConflictFile> {
+    let session = session_with_conflicted(store, path)?;
+    let wt = session.worktree_git();
+    let item = session.items.get(session.current).ok_or_else(|| AppError::Invalid("no current commit".into()))?;
+    // Before this pick: still HEAD, unless the user already committed it in the IDE.
+    let base = session.pick_base.clone().unwrap_or_else(|| "HEAD".into());
+    let target = crate::history::blob(&wt, &base, path)?;
+    let incoming = crate::history::blob(&wt, &item.hash, path)?;
+
+    let file = wt.dir().join(path);
+    let mut too_large = [&target, &incoming].iter().any(|v| v.as_ref().is_some_and(|v| v.2));
+    let mut binary = [&target, &incoming].iter().any(|v| v.as_ref().is_some_and(|v| v.1));
+    let working = match fs::metadata(&file) {
+        Ok(meta) if meta.len() > MAX_WORKING_BYTES => {
+            too_large = true;
+            None
+        }
+        Ok(_) => {
+            let bytes = fs::read(&file)?;
+            binary |= bytes.iter().take(8000).any(|b| *b == 0);
+            Some(String::from_utf8_lossy(&bytes).into_owned())
+        }
+        Err(_) => None,
+    };
+    let text = |v: Option<String>| v.filter(|_| !binary && !too_large);
+    let working = text(working);
+    // Only while the pick is in progress do the index stages describe this conflict.
+    let eol_mismatch = !binary && pick_in_progress(&wt)? && matches!(eol_check(&wt, path)?, EolCheck::Mismatch { .. });
+    Ok(ConflictFile {
+        path: path.to_string(),
+        target: text(target.map(|v| v.0)),
+        incoming: text(incoming.map(|v| v.0)),
+        first_conflict_line: working.as_deref().and_then(first_conflict_line),
+        working,
+        binary,
+        too_large,
+        target_label: session.target.clone(),
+        incoming_label: format!("{} {}", &item.hash[..item.hash.len().min(7)], item.subject),
+        eol_mismatch,
+    })
+}
+
+/// Unified patch of the whole target side vs the whole picked commit of a conflicted
+/// file, with enough context to show every line. With `ignore_cr`, lines that differ
+/// only by a CR at the end are unchanged. Any other path is rejected.
+pub fn conflict_compare(store: &SessionStore, path: &str, ignore_cr: bool) -> AppResult<String> {
+    let session = session_with_conflicted(store, path)?;
+    let wt = session.worktree_git();
+    let item = session.items.get(session.current).ok_or_else(|| AppError::Invalid("no current commit".into()))?;
+    // The same target side as `conflict_file`.
+    let base = session.pick_base.clone().unwrap_or_else(|| "HEAD".into());
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U100000"];
+    if ignore_cr {
+        args.push("--ignore-cr-at-eol");
+    }
+    args.extend([base.as_str(), item.hash.as_str(), "--", path]);
+    wt.run(&args)
+}
+
 /// Checks the worktree the same way Continue does, without changing anything, so the
 /// app can tell the user when the conflict looks resolved.
 pub fn conflict_status(store: &SessionStore) -> AppResult<ConflictStatus> {
@@ -586,6 +863,7 @@ pub fn abort(store: &SessionStore) -> AppResult<Session> {
         session.warnings.push(format!("could not {verb} branch {}: {e}", session.branch));
     }
     session.state = SessionState::Aborted;
+    record_run(store, &mut session);
     store.clear()?;
     Ok(session)
 }

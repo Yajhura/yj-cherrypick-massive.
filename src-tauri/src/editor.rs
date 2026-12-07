@@ -47,14 +47,43 @@ pub fn reveal_folder(folder: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// Opens `folder` and then `files` inside it (VS Code opens the folder as the
-/// workspace and the files as tabs).
-pub fn open(editor: &str, folder: &str, files: &[String]) -> AppResult<()> {
+/// Arguments that open `file` at `line`, by editor family. Unknown editors get the
+/// folder and the file, like "Open in editor".
+pub fn goto_args(editor: &str, folder: &str, file: &str, line: u32) -> Vec<String> {
+    let stem = Path::new(editor).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let jetbrains = ["idea", "rider", "webstorm", "pycharm", "phpstorm", "goland", "clion", "rubymine", "datagrip", "studio"];
+    match stem.as_str() {
+        "code" | "code-insiders" | "cursor" | "windsurf" | "codium" | "vscodium" => {
+            vec![folder.to_string(), "--goto".into(), format!("{file}:{line}")]
+        }
+        "subl" | "sublime_text" => vec![format!("{file}:{line}")],
+        "notepad++" => vec![format!("-n{line}"), file.to_string()],
+        s if jetbrains.contains(&s.trim_end_matches("64")) => vec!["--line".into(), line.to_string(), file.to_string()],
+        _ => vec![folder.to_string(), file.to_string()],
+    }
+}
+
+fn find_editor(editor: &str) -> AppResult<PathBuf> {
     let pathext = env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
     let exts: Vec<&str> = pathext.split(';').filter(|e| !e.is_empty()).collect();
     let path_var = env::var("PATH").unwrap_or_default();
-    let executable = resolve_executable(editor, &path_var, &exts)
-        .ok_or_else(|| AppError::Invalid(format!("editor '{editor}' was not found in PATH")))?;
+    resolve_executable(editor, &path_var, &exts)
+        .ok_or_else(|| AppError::Invalid(format!("editor '{editor}' was not found in PATH")))
+}
+
+/// Opens `file` (relative to `folder`) at `line`.
+pub fn open_at(editor: &str, folder: &str, file: &str, line: u32) -> AppResult<()> {
+    let executable = find_editor(editor)?;
+    let full = Path::new(folder).join(file).to_string_lossy().into_owned();
+    let args = goto_args(editor, folder, &full, line);
+    launch(&executable, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(())
+}
+
+/// Opens `folder` and then `files` inside it (VS Code opens the folder as the
+/// workspace and the files as tabs).
+pub fn open(editor: &str, folder: &str, files: &[String]) -> AppResult<()> {
+    let executable = find_editor(editor)?;
     let paths: Vec<String> = files
         .iter()
         .map(|f| Path::new(folder).join(f).to_string_lossy().into_owned())

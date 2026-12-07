@@ -103,6 +103,12 @@ export function SettingsDialog({ open, settings, repoRoot, error, onCancel, onSa
         <input className="input mono" value={draft.explorerBranch} onChange={(e) => set({ explorerBranch: e.target.value })} />
         <p className="hint">{t("settings.explorerBranchHint")}</p>
       </label>
+      <label className="field check">
+        <span>
+          <input type="checkbox" checked={draft.ignoreCrAtEol} onChange={(e) => set({ ignoreCrAtEol: e.target.checked })} /> {t("settings.ignoreCr")}
+        </span>
+        <p className="hint">{t("settings.ignoreCrHint")}</p>
+      </label>
       <label className="field">
         <span>{t("settings.editor")}</span>
         <input className="input mono" value={draft.editorCommand} onChange={(e) => set({ editorCommand: e.target.value })} />

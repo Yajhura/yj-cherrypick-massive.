@@ -47,6 +47,9 @@ pub struct CommitQuery {
     /// Exact ticket id, matched against tickets extracted with `ticket_pattern`.
     pub ticket: Option<String>,
     pub ticket_pattern: String,
+    /// Hash prefixes (case-insensitive) separated by spaces, commas or semicolons;
+    /// a commit matches when its hash starts with any of them. Non-hex input matches nothing.
+    pub hash: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -192,6 +195,7 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
     let re = ticket_regex(ticket_pattern)?;
     let mut found = Lookup { commits: Vec::new(), unknown: Vec::new(), merges: Vec::new() };
     let mut hashes: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     // Everything after `#` on a line is a comment, as in the txt the app exports.
     let text: String = text.lines().map(|l| l.split('#').next().unwrap_or("")).collect::<Vec<_>>().join("
 ");
@@ -204,7 +208,7 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
             None
         };
         match full {
-            Some(h) if !hashes.contains(&h) => hashes.push(h),
+            Some(h) if seen.insert(h.clone()) => hashes.push(h),
             Some(_) => {}
             None => found.unknown.push(token.to_string()),
         }
@@ -212,15 +216,20 @@ pub fn lookup_commits(git: &Git, text: &str, ticket_pattern: &str) -> AppResult<
     if hashes.is_empty() {
         return Ok(found);
     }
-    let mut args = vec!["log".to_string(), "--no-walk=unsorted".into(), log_format()];
-    args.extend(hashes.iter().cloned());
-    args.push("--".into());
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    for c in parse_log(&git.run(&args)?, &re) {
-        if c.is_merge {
-            found.merges.push(c.short_hash);
-        } else {
-            found.commits.push(c);
+    // Windows caps a command line at 32,767 characters (~790 full hashes), so git log
+    // gets the hashes in batches; --no-walk=unsorted keeps the input order in each.
+    const BATCH: usize = 400;
+    let format = log_format();
+    for chunk in hashes.chunks(BATCH) {
+        let mut args = vec!["log", "--no-walk=unsorted", format.as_str()];
+        args.extend(chunk.iter().map(String::as_str));
+        args.push("--");
+        for c in parse_log(&git.run(&args)?, &re) {
+            if c.is_merge {
+                found.merges.push(c.short_hash);
+            } else {
+                found.commits.push(c);
+            }
         }
     }
     Ok(found)
@@ -250,7 +259,25 @@ pub fn commits_in_target(git: &Git, hashes: &[String], target: &str) -> AppResul
     Ok(found)
 }
 
-fn matches(c: &Commit, q: &CommitQuery) -> bool {
+/// Lowercase hex prefixes of the hash filter, or `None` when the filter is blank.
+/// Tokens that are not hex are dropped, so an all-invalid filter matches nothing.
+fn hash_prefixes(value: &Option<String>) -> Option<Vec<String>> {
+    let raw = non_empty(value)?;
+    Some(
+        raw.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_ascii_lowercase)
+            .collect(),
+    )
+}
+
+fn matches(c: &Commit, q: &CommitQuery, hashes: Option<&[String]>) -> bool {
+    if let Some(prefixes) = hashes {
+        let hash = c.hash.to_ascii_lowercase();
+        if !prefixes.iter().any(|p| hash.starts_with(p.as_str())) {
+            return false;
+        }
+    }
     if let Some(author) = non_empty(&q.author) {
         let a = author.to_lowercase();
         if !c.author_name.to_lowercase().contains(&a) && !c.author_email.to_lowercase().contains(&a) {
@@ -292,9 +319,10 @@ pub fn list_commits(git: &Git, q: &CommitQuery) -> AppResult<CommitList> {
     args.push("--".into());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
+    let hashes = hash_prefixes(&q.hash);
     let mut commits: Vec<Commit> = parse_log(&git.run(&args)?, &re)
         .into_iter()
-        .filter(|c| matches(c, q))
+        .filter(|c| matches(c, q, hashes.as_deref()))
         .collect();
 
     if let Some(t) = target {

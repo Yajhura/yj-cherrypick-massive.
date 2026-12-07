@@ -77,3 +77,17 @@ fn revealing_a_missing_folder_is_an_error() {
     let err = reveal_folder(missing.to_str().unwrap()).unwrap_err();
     assert_eq!(err.to_string(), format!("folder not found: {}", missing.display()));
 }
+
+#[test]
+fn goto_arguments_follow_each_editor_family() {
+    use cherrypick_masive_lib::editor::goto_args;
+    let (folder, file) = ("C:/wt", "C:/wt/src/a.cs");
+    assert_eq!(goto_args("code", folder, file, 12), ["C:/wt", "--goto", "C:/wt/src/a.cs:12"]);
+    assert_eq!(goto_args("C:/Tools/Cursor.EXE", folder, file, 3), ["C:/wt", "--goto", "C:/wt/src/a.cs:3"]);
+    assert_eq!(goto_args("idea64", folder, file, 7), ["--line", "7", "C:/wt/src/a.cs"]);
+    assert_eq!(goto_args("rider64.exe", folder, file, 7), ["--line", "7", "C:/wt/src/a.cs"]);
+    assert_eq!(goto_args("subl", folder, file, 5), ["C:/wt/src/a.cs:5"]);
+    assert_eq!(goto_args("notepad++", folder, file, 9), ["-n9", "C:/wt/src/a.cs"]);
+    // Unknown editors get the folder and the file, like "Open in editor" today.
+    assert_eq!(goto_args("vim", folder, file, 4), ["C:/wt", "C:/wt/src/a.cs"]);
+}

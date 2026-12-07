@@ -112,6 +112,63 @@ fn rejects_invalid_ticket_pattern_and_missing_source() {
 }
 
 #[test]
+fn filters_by_hash_prefix_full_short_uppercase_or_several() {
+    let f = develop_fixture();
+    let git = Git::new(&f.repo);
+    let a = f.git(&["log", "--format=%H", "--grep=JIRA-1 add a", "develop"]).trim().to_string();
+    let b = f.git(&["log", "--format=%H", "--grep=JIRA-2 add b", "develop"]).trim().to_string();
+    let subjects = |q: CommitQuery| -> Vec<String> {
+        list_commits(&git, &q).unwrap().commits.into_iter().map(|c| c.subject).collect()
+    };
+    let by_hash = |h: &str| CommitQuery { hash: Some(h.into()), ..query("develop") };
+
+    assert_eq!(subjects(by_hash(&a)), ["JIRA-1 add a"]);
+    assert_eq!(subjects(by_hash(&a[..7])), ["JIRA-1 add a"]);
+    assert_eq!(subjects(by_hash(&format!("  {}  ", a[..7].to_uppercase()))), ["JIRA-1 add a"]);
+    assert_eq!(
+        subjects(by_hash(&format!("{}, {};{} ", &a[..8], &b[..10], &b[..7]))),
+        ["JIRA-2 add b", "JIRA-1 add a"]
+    );
+    assert!(subjects(by_hash("xyz")).is_empty());
+    assert!(subjects(by_hash("develop")).is_empty());
+    // Blank means no hash filter.
+    assert_eq!(subjects(by_hash("   ")).len(), 5);
+}
+
+#[test]
+fn hash_filter_combines_with_the_other_filters() {
+    let f = develop_fixture();
+    let git = Git::new(&f.repo);
+    let a = f.git(&["log", "--format=%H", "--grep=JIRA-1 add a", "develop"]).trim().to_string();
+    let b = f.git(&["log", "--format=%H", "--grep=JIRA-2 add b", "develop"]).trim().to_string();
+    let both = format!("{} {}", &a[..7], &b[..7]);
+    let subjects = |q: CommitQuery| -> Vec<String> {
+        list_commits(&git, &q).unwrap().commits.into_iter().map(|c| c.subject).collect()
+    };
+
+    assert_eq!(
+        subjects(CommitQuery { hash: Some(both.clone()), author: Some("bruno".into()), ..query("develop") }),
+        ["JIRA-2 add b"]
+    );
+    assert_eq!(
+        subjects(CommitQuery { hash: Some(both.clone()), text: Some("add a".into()), ..query("develop") }),
+        ["JIRA-1 add a"]
+    );
+    // A date range that excludes the commit leaves nothing.
+    assert!(subjects(CommitQuery {
+        hash: Some(a[..7].into()),
+        since: Some("2026-03-01".into()),
+        until: Some("2026-03-31".into()),
+        ..query("develop")
+    })
+    .is_empty());
+    // Limit and truncated apply after the hash filter.
+    let list = list_commits(&git, &CommitQuery { hash: Some(both), limit: Some(1), ..query("develop") }).unwrap();
+    assert_eq!(list.commits.len(), 1);
+    assert!(list.truncated);
+}
+
+#[test]
 fn limit_truncates_the_list() {
     let f = develop_fixture();
     let list = list_commits(&Git::new(&f.repo), &CommitQuery { limit: Some(2), ..query("develop") }).unwrap();
@@ -124,11 +181,11 @@ fn stat_and_diff_of_a_commit() {
     let f = Fixture::new();
     let hash = f.commit("a.txt", "one\ntwo\n", "add a", "Ana", "2026-02-01T10:00:00");
     let git = Git::new(&f.repo);
-    let stat = commit_stat(&git, &hash).unwrap();
+    let stat = commit_stat(&git, &hash, false).unwrap();
     assert_eq!(stat.len(), 1);
     assert_eq!(stat[0].path, "a.txt");
     assert_eq!((stat[0].additions, stat[0].deletions), (Some(2), Some(0)));
-    let diff = commit_diff(&git, &hash).unwrap();
+    let diff = commit_diff(&git, &hash, false).unwrap();
     assert!(diff.patch.contains("+one"));
     assert!(!diff.truncated);
 }
@@ -259,4 +316,40 @@ fn finds_which_commits_are_already_in_a_target() {
     let found = commits_in_target(&Git::new(&f.repo), &hashes, "release").unwrap();
 
     assert_eq!(found, [same, picked, base]);
+}
+
+/// 900 full hashes do not fit in one Windows command line (32,767 chars), so the
+/// lookup must not pass them all to a single git command.
+#[test]
+fn looks_up_hundreds_of_hashes_at_once() {
+    use cherrypick_masive_lib::commits::lookup_commits;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let f = Fixture::new();
+    // fast-import writes 900 commits in one process.
+    let mut stream = String::new();
+    for i in 1..=900 {
+        let msg = format!("bulk {i}");
+        stream.push_str(&format!(
+            "commit refs/heads/bulk\nmark :{i}\ncommitter A <a@example.com> {} +0000\ndata {}\n{msg}\n",
+            1_700_000_000 + i,
+            msg.len()
+        ));
+        if i == 1 {
+            stream.push_str("from refs/heads/main\n");
+        }
+        stream.push('\n');
+    }
+    let mut child = Command::new("git").current_dir(&f.repo).args(["fast-import", "--quiet"]).stdin(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let hashes = f.git(&["rev-list", "--max-count=900", "bulk"]);
+    assert_eq!(hashes.lines().count(), 900);
+
+    let found = lookup_commits(&Git::new(&f.repo), &hashes, PATTERN).unwrap();
+
+    assert_eq!(found.commits.len(), 900);
+    assert!(found.unknown.is_empty());
+    let first: Vec<&str> = hashes.lines().take(2).collect();
+    assert_eq!([found.commits[0].hash.as_str(), found.commits[1].hash.as_str()], [first[0], first[1]], "input order is kept");
 }

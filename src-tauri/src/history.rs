@@ -13,6 +13,8 @@ pub struct FileStat {
     /// `None` for binary files.
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
+    /// Only line endings changed (CRLF/LF); set when CR at end of line is ignored.
+    pub eol_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -22,34 +24,64 @@ pub struct CommitDiff {
     pub truncated: bool,
 }
 
-/// Changed files of a commit. Merge commits are compared against their first parent.
-pub fn commit_stat(git: &Git, hash: &str) -> AppResult<Vec<FileStat>> {
-    let out = git.run(&["show", "--numstat", "--diff-merges=first-parent", "--format=", hash])?;
-    Ok(out
-        .lines()
+/// Flag that hides changes made only of a CR at the end of a line.
+const IGNORE_CR: &str = "--ignore-cr-at-eol";
+
+fn cut(mut patch: String) -> CommitDiff {
+    let truncated = patch.len() > MAX_DIFF_BYTES;
+    if truncated {
+        let mut at = MAX_DIFF_BYTES;
+        while !patch.is_char_boundary(at) {
+            at -= 1;
+        }
+        patch.truncate(at);
+    }
+    CommitDiff { patch, truncated }
+}
+
+/// `add\tdel\tpath` lines of a plain (non `-z`) numstat.
+fn parse_numstat(out: &str) -> Vec<FileStat> {
+    out.lines()
         .filter_map(|line| {
             let mut parts = line.splitn(3, '\t');
             let (add, del, path) = (parts.next()?, parts.next()?, parts.next()?);
-            Some(FileStat {
-                path: path.to_string(),
-                additions: add.parse().ok(),
-                deletions: del.parse().ok(),
-            })
+            Some(FileStat { path: path.to_string(), additions: add.parse().ok(), deletions: del.parse().ok(), eol_only: false })
         })
-        .collect())
+        .collect()
 }
 
-pub fn commit_diff(git: &Git, hash: &str) -> AppResult<CommitDiff> {
-    let mut patch = git.run(&["show", "--patch", "--diff-merges=first-parent", "--format=", hash])?;
-    let truncated = patch.len() > MAX_DIFF_BYTES;
-    if truncated {
-        let mut cut = MAX_DIFF_BYTES;
-        while !patch.is_char_boundary(cut) {
-            cut -= 1;
+/// A text file with line changes that disappear once CR at end of line is ignored.
+fn changed_lines(additions: Option<u64>, deletions: Option<u64>) -> bool {
+    additions.is_some_and(|a| a > 0) || deletions.is_some_and(|d| d > 0)
+}
+
+/// Changed files of a commit. Merge commits are compared against their first parent.
+/// With `ignore_cr`, counts leave out line-ending changes; git omits files whose only
+/// change is line endings, so they are kept with zero counts and `eol_only` set.
+pub fn commit_stat(git: &Git, hash: &str, ignore_cr: bool) -> AppResult<Vec<FileStat>> {
+    let mut stats = parse_numstat(&git.run(&["show", "--numstat", "--diff-merges=first-parent", "--format=", hash])?);
+    if ignore_cr {
+        let real = parse_numstat(&git.run(&["show", "--numstat", "--diff-merges=first-parent", "--format=", IGNORE_CR, hash])?);
+        for stat in &mut stats {
+            match real.iter().find(|r| r.path == stat.path) {
+                Some(r) => (stat.additions, stat.deletions) = (r.additions, r.deletions),
+                None if changed_lines(stat.additions, stat.deletions) => {
+                    (stat.additions, stat.deletions, stat.eol_only) = (Some(0), Some(0), true);
+                }
+                None => {}
+            }
         }
-        patch.truncate(cut);
     }
-    Ok(CommitDiff { patch, truncated })
+    Ok(stats)
+}
+
+pub fn commit_diff(git: &Git, hash: &str, ignore_cr: bool) -> AppResult<CommitDiff> {
+    let mut args = vec!["show", "--patch", "--diff-merges=first-parent", "--format="];
+    if ignore_cr {
+        args.push(IGNORE_CR);
+    }
+    args.push(hash);
+    Ok(cut(git.run(&args)?))
 }
 
 /// git's well-known empty tree, the "parent" of a root commit.
@@ -68,6 +100,8 @@ pub struct FileChange {
     /// `None` for binary files.
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
+    /// Only line endings changed (CRLF/LF); set when CR at end of line is ignored.
+    pub eol_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -107,8 +141,28 @@ fn status_name(code: &str) -> &'static str {
     }
 }
 
+/// `numstat -z` output: "add\tdel\tpath\0", or "add\tdel\t\0old\0new\0" for a rename.
+fn parse_numstat_z(out: &str) -> Vec<(String, Option<u64>, Option<u64>)> {
+    let mut counts = Vec::new();
+    let mut parts = out.split('\0');
+    while let Some(head) = parts.next() {
+        let mut cols = head.splitn(3, '\t');
+        let (Some(add), Some(del), Some(rest)) = (cols.next(), cols.next(), cols.next()) else { continue };
+        let path = if rest.is_empty() {
+            parts.next();
+            parts.next().unwrap_or_default()
+        } else {
+            rest
+        };
+        counts.push((path.to_string(), add.parse().ok(), del.parse().ok()));
+    }
+    counts
+}
+
 /// Files changed by a commit against its first parent, with renames detected.
-pub fn commit_files(git: &Git, hash: &str) -> AppResult<Vec<FileChange>> {
+/// With `ignore_cr`, counts leave out line-ending changes and files whose only change is
+/// line endings are flagged `eol_only` with zero counts.
+pub fn commit_files(git: &Git, hash: &str, ignore_cr: bool) -> AppResult<Vec<FileChange>> {
     let commit = commit_id(git, hash)?;
     let base = base_of(git, &commit)?;
     let names = git.run(&["diff", "-M", "--name-status", "-z", &base, &commit, "--"])?;
@@ -121,72 +175,66 @@ pub fn commit_files(git: &Git, hash: &str) -> AppResult<Vec<FileChange>> {
         } else {
             (None, fields.next().unwrap_or_default().to_string())
         };
-        files.push(FileChange { path, old_path, status: status.to_string(), additions: None, deletions: None });
+        files.push(FileChange { path, old_path, status: status.to_string(), additions: None, deletions: None, eol_only: false });
     }
 
-    // numstat -z: "add\tdel\tpath\0", or "add\tdel\t\0old\0new\0" for a rename.
-    let counts = git.run(&["diff", "-M", "--numstat", "-z", &base, &commit, "--"])?;
-    let mut parts = counts.split('\0');
-    while let Some(head) = parts.next() {
-        let mut cols = head.splitn(3, '\t');
-        let (Some(add), Some(del), Some(rest)) = (cols.next(), cols.next(), cols.next()) else { continue };
-        let path = if rest.is_empty() {
-            parts.next();
-            parts.next().unwrap_or_default()
-        } else {
-            rest
-        };
+    for (path, add, del) in parse_numstat_z(&git.run(&["diff", "-M", "--numstat", "-z", &base, &commit, "--"])?) {
         if let Some(file) = files.iter_mut().find(|f| f.path == path) {
-            file.additions = add.parse().ok();
-            file.deletions = del.parse().ok();
+            (file.additions, file.deletions) = (add, del);
+        }
+    }
+    if ignore_cr {
+        let real = parse_numstat_z(&git.run(&["diff", "-M", "--numstat", "-z", IGNORE_CR, &base, &commit, "--"])?);
+        for file in &mut files {
+            match real.iter().find(|r| r.0 == file.path) {
+                Some(r) => (file.additions, file.deletions) = (r.1, r.2),
+                None if changed_lines(file.additions, file.deletions) => {
+                    (file.additions, file.deletions, file.eol_only) = (Some(0), Some(0), true);
+                }
+                None => {}
+            }
         }
     }
     Ok(files)
 }
 
-/// Patch of one file of a commit. `old_path` lets git pair a rename.
-pub fn file_diff(git: &Git, hash: &str, path: &str, old_path: Option<&str>, ignore_whitespace: bool) -> AppResult<CommitDiff> {
-    let commit = commit_id(git, hash)?;
-    let base = base_of(git, &commit)?;
+fn diff_args(ignore_whitespace: bool, ignore_cr: bool) -> Vec<&'static str> {
     let mut args = vec!["diff", "-M", "--no-color", "--no-ext-diff"];
     if ignore_whitespace {
         args.push("-w");
     }
+    if ignore_cr {
+        args.push(IGNORE_CR);
+    }
+    args
+}
+
+/// Patch of one file of a commit. `old_path` lets git pair a rename.
+pub fn file_diff(
+    git: &Git,
+    hash: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_whitespace: bool,
+    ignore_cr: bool,
+) -> AppResult<CommitDiff> {
+    let commit = commit_id(git, hash)?;
+    let base = base_of(git, &commit)?;
+    let mut args = diff_args(ignore_whitespace, ignore_cr);
     args.extend([base.as_str(), commit.as_str(), "--", path]);
     if let Some(old) = old_path.filter(|o| *o != path) {
         args.push(old);
     }
-    let mut patch = git.run(&args)?;
-    let truncated = patch.len() > MAX_DIFF_BYTES;
-    if truncated {
-        let mut cut = MAX_DIFF_BYTES;
-        while !patch.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        patch.truncate(cut);
-    }
-    Ok(CommitDiff { patch, truncated })
+    Ok(cut(git.run(&args)?))
 }
 
 /// Patch of every file of a commit against its first parent, renames detected.
-pub fn commit_patch(git: &Git, hash: &str, ignore_whitespace: bool) -> AppResult<CommitDiff> {
+pub fn commit_patch(git: &Git, hash: &str, ignore_whitespace: bool, ignore_cr: bool) -> AppResult<CommitDiff> {
     let commit = commit_id(git, hash)?;
     let base = base_of(git, &commit)?;
-    let mut args = vec!["diff", "-M", "--no-color", "--no-ext-diff"];
-    if ignore_whitespace {
-        args.push("-w");
-    }
+    let mut args = diff_args(ignore_whitespace, ignore_cr);
     args.extend([base.as_str(), commit.as_str(), "--"]);
-    let mut patch = git.run(&args)?;
-    let truncated = patch.len() > MAX_DIFF_BYTES;
-    if truncated {
-        let mut cut = MAX_DIFF_BYTES;
-        while !patch.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        patch.truncate(cut);
-    }
-    Ok(CommitDiff { patch, truncated })
+    Ok(cut(git.run(&args)?))
 }
 
 /// Reads `path` at `rev`: `Ok(None)` when it does not exist there.

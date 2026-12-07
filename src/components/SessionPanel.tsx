@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, CircleCheck, CircleDashed, CircleMinus, CircleX, Code, Copy, LoaderCircle, OctagonAlert, SkipForward, TriangleAlert, Upload, X } from "lucide-react";
-import { api, ConflictStatus, PickItem, Session } from "../api";
+import { ArrowRight, Check, CircleCheck, CircleDashed, CircleMinus, CircleX, Code, Copy, Eye, FileCode, LoaderCircle, OctagonAlert, SkipForward, TriangleAlert, Upload, WrapText, X } from "lucide-react";
+import { ConflictViewer } from "./ConflictViewer";
+import { api, ConflictFile, ConflictStatus, errorMessage, PickItem, Session } from "../api";
 import { progressOf } from "../basket";
 import { formatDate } from "./CommitList";
 import { Key, useI18n } from "../i18n";
@@ -11,6 +12,8 @@ interface Props {
   error: string | null;
   editorCommand: string;
   onOpenEditor: (files: string[]) => void;
+  /** Opens one conflicted file in the editor at its first conflict. */
+  onOpenConflict: (path: string) => void;
   onContinue: () => void;
   onSkip: () => void;
   onAbort: () => void;
@@ -58,8 +61,9 @@ export function StatusChip({ kind }: { kind: Display }) {
 }
 
 /** Reads the worktree every few seconds while a conflict waits on the user. */
-function useConflictCheck(waiting: boolean, current: number): ConflictStatus | null {
+function useConflictCheck(waiting: boolean, current: number): [ConflictStatus | null, () => void] {
   const [check, setCheck] = useState<ConflictStatus | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
     setCheck(null);
     if (!waiting) return;
@@ -75,8 +79,44 @@ function useConflictCheck(waiting: boolean, current: number): ConflictStatus | n
       stopped = true;
       window.clearInterval(id);
     };
-  }, [waiting, current]);
-  return check;
+  }, [waiting, current, refreshKey]);
+  return [check, () => setRefreshKey((k) => k + 1)];
+}
+
+/**
+ * Conflicted files whose target and commit sides differ in line endings. Each file is
+ * read once when the conflict appears (not on every poll: the check reads the index
+ * stages). The setter lets the panel update a file after resolving it.
+ */
+function useEolMismatches(files: string[], current: number): [Set<string>, (path: string, file: ConflictFile) => void] {
+  const [mismatched, setMismatched] = useState<Set<string>>(new Set());
+  const key = files.join("\0");
+  useEffect(() => {
+    setMismatched(new Set());
+    if (files.length === 0) return;
+    let stale = false;
+    Promise.all(files.map((f) => api.conflictFile(f).then((c) => (c.eolMismatch ? f : null), () => null))).then((found) => {
+      if (!stale) setMismatched(new Set(found.filter((f): f is string => f !== null)));
+    });
+    return () => {
+      stale = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, current]);
+  // Called after a resolve: the button is hidden for the rest of this pick even when the
+  // stages still differ, so a second click cannot replace the user's manual edits.
+  const update = (path: string, _file: ConflictFile) =>
+    setMismatched((prev) => {
+      const next = new Set(prev);
+      next.delete(path);
+      return next;
+    });
+  return [mismatched, update];
+}
+
+/** Conflict blocks left in a file's current content. */
+function blocksIn(file: ConflictFile): number {
+  return (file.working ?? "").split("\n").filter((l) => l.startsWith("<<<<<<< ")).length;
 }
 
 export function SessionPanel({ session, busy, error, editorCommand, ...actions }: Props) {
@@ -86,7 +126,32 @@ export function SessionPanel({ session, busy, error, editorCommand, ...actions }
   const current = items[session.current];
   const short = current?.hash.slice(0, 8) ?? "";
   const paused = (state.kind === "conflict" || state.kind === "failed") && !busy;
-  const check = useConflictCheck(state.kind === "conflict" && !busy, session.current);
+  const [check, refreshCheck] = useConflictCheck(state.kind === "conflict" && !busy, session.current);
+  // Conflicted file shown in the viewer.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [eolFiles, updateEol] = useEolMismatches(state.kind === "conflict" ? state.files : [], session.current);
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [eolNote, setEolNote] = useState<{ path: string; text: string; error?: boolean } | null>(null);
+  useEffect(() => setEolNote(null), [session.current, state.kind]);
+
+  /** Re-merges one file in the target's line endings; returns the refreshed file. */
+  const resolveEol = async (path: string): Promise<ConflictFile | null> => {
+    setResolving(path);
+    setEolNote(null);
+    try {
+      const file = await api.resolveLineEndings(path);
+      const left = blocksIn(file);
+      updateEol(path, file);
+      setEolNote({ path, text: left === 0 ? t("conflict.eolClean") : t("conflict.eolLeft", { count: left }) });
+      refreshCheck();
+      return file;
+    } catch (e) {
+      setEolNote({ path, text: te(errorMessage(e)), error: true });
+      return null;
+    } finally {
+      setResolving(null);
+    }
+  };
   const isVsCode = /^code(\.cmd|\.exe)?$/i.test(editorCommand.trim().split(/[\\/]/).pop() ?? "");
   const editorLabel = isVsCode ? t("session.openVsCode") : t("session.openEditor");
   const conflictFiles = state.kind === "conflict" ? state.files : [];
@@ -158,14 +223,41 @@ export function SessionPanel({ session, busy, error, editorCommand, ...actions }
               </span>
             </h2>
             <p>{t("session.conflictBody")}</p>
-            <ul aria-label={t("session.conflictedFiles")}>
+            <ul aria-label={t("session.conflictedFiles")} className="conflict-files">
               {state.files.map((f) => (
                 <li key={f} className="mono file-state">
                   {unresolved.has(f) ? <OctagonAlert size={13} color="var(--danger)" aria-label={t("session.fileUnresolved")} /> : <CircleCheck size={13} color="var(--ok)" aria-label={t("session.fileResolved")} />}
-                  {f}
+                  <span className="grow" title={f}>
+                    {f}
+                  </span>
+                  {eolFiles.has(f) && (
+                    <button className="btn ghost" onClick={() => resolveEol(f)} disabled={busy || resolving !== null} title={t("conflict.resolveEolHint")}>
+                      {resolving === f ? <LoaderCircle size={14} className="spin" /> : <WrapText size={14} />} {t("conflict.resolveEol")}
+                    </button>
+                  )}
+                  <button className="btn ghost" onClick={() => setViewing(f)} title={t("conflict.viewHint")}>
+                    <Eye size={14} /> {t("conflict.view")}
+                  </button>
+                  <button className="btn ghost" onClick={() => actions.onOpenConflict(f)} disabled={busy} title={t("conflict.openFileHint")}>
+                    <FileCode size={14} /> {t("conflict.openFile")}
+                  </button>
                 </li>
               ))}
             </ul>
+            {eolNote && (
+              <p className={eolNote.error ? "error-text" : "eol-note"} role="status">
+                {eolNote.text}
+              </p>
+            )}
+            <ConflictViewer
+              path={viewing}
+              onClose={() => setViewing(null)}
+              onOpenInEditor={actions.onOpenConflict}
+              onResolveLineEndings={resolveEol}
+              canResolveEol={viewing !== null && eolFiles.has(viewing)}
+              resolving={resolving !== null}
+              note={eolNote?.path === viewing ? eolNote : null}
+            />
             <p className={`resolve-state${check?.resolved ? " ok" : ""}`} aria-live="polite">
               {check === null ? t("session.checking") : check.resolved ? t("session.resolved") : t("session.stillMarkers", { count: check.unresolved.length })}
             </p>

@@ -599,3 +599,248 @@ fn sessions_saved_before_author_and_date_still_load() {
     assert_eq!((s.items[0].author.as_str(), s.items[0].date.as_str()), ("", ""));
     assert_eq!(s.restore_to, None);
 }
+
+#[test]
+fn conflict_file_shows_target_commit_and_current_versions() {
+    use cherrypick_masive_lib::cherry_pick::conflict_file;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    let s = start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+
+    let c = conflict_file(&store, "a.txt").unwrap();
+    assert_eq!(c.path, "a.txt");
+    assert_eq!(c.target.as_deref(), Some("release\n"), "the target branch side");
+    assert_eq!(c.incoming.as_deref(), Some("develop\n"), "the picked commit side");
+    let working = c.working.as_deref().unwrap();
+    assert!(working.starts_with("<<<<<<< ") && working.contains("=======") && working.contains(">>>>>>> "), "{working}");
+    assert_eq!(c.first_conflict_line, Some(1));
+    assert_eq!(c.target_label, "origin/release");
+    assert!(c.incoming_label.starts_with(&conflicting[..7]) && c.incoming_label.contains("JIRA-1 edit a"), "{}", c.incoming_label);
+    assert!(!c.binary && !c.too_large);
+
+    // Resolved in the IDE: the current file has no markers left.
+    fs::write(Path::new(&s.worktree).join("a.txt"), "resolved\n").unwrap();
+    let c = conflict_file(&store, "a.txt").unwrap();
+    assert_eq!((c.working.as_deref(), c.first_conflict_line), (Some("resolved\n"), None));
+    assert_eq!(c.target.as_deref(), Some("release\n"));
+}
+
+#[test]
+fn conflict_file_only_reads_conflicted_files_of_a_paused_session() {
+    use cherrypick_masive_lib::cherry_pick::conflict_file;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    assert!(conflict_file(&store, "a.txt").is_err(), "no session");
+    start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    let err = conflict_file(&store, "b.txt").unwrap_err();
+    assert!(err.to_string().contains("not a conflicted file"), "{err}");
+    assert!(conflict_file(&store, "../outside.txt").is_err());
+}
+
+// ---- S8: resolve line endings ----------------------------------------------------
+
+const LF_BASE: &str = "a\nb\nc\nd\n";
+
+/// a.txt is `a b c d` (LF) in main; `develop` changes b to B keeping LF; `release`
+/// rewrites the file with CRLF, optionally also changing line b to `target_b`.
+/// Picking `develop`'s commit conflicts on the whole file.
+fn eol_setup(target_b: &str) -> (Fixture, SessionStore, Session) {
+    let f = Fixture::new();
+    f.commit("a.txt", LF_BASE, "add a", "Ana", DATE);
+    f.git(&["push", "-q", "origin", "main"]);
+    f.new_branch("develop", "main");
+    let pick = f.commit("a.txt", "a\nB\nc\nd\n", "JIRA-1 b to B", "Ana", "2026-02-02T10:00:00");
+    f.new_branch("release", "main");
+    f.commit("a.txt", &format!("a\r\n{target_b}\r\nc\r\nd\r\n"), "release to crlf", "Ana", "2026-02-02T11:00:00");
+    f.git(&["push", "-q", "origin", "release"]);
+    let store = store(&f);
+    let s = start(&store, &f.worktrees(), request(&f, &[&pick])).unwrap();
+    assert_eq!(s.state, SessionState::Conflict { files: vec!["a.txt".into()] }, "whole-file conflict expected");
+    (f, store, s)
+}
+
+fn raw_git(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git").current_dir(dir).args(args).output().unwrap()
+}
+
+/// What git merges when CR at end of line is ignored: `git merge-file -p` on the LF
+/// versions, converted to CRLF afterwards.
+fn merge_ignoring_cr(base: &str, ours: &str, theirs: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let lf = |s: &str| s.replace("\r\n", "\n");
+    for (name, content) in [("ours", ours), ("base", base), ("theirs", theirs)] {
+        fs::write(dir.path().join(name), lf(content)).unwrap();
+    }
+    let out = raw_git(dir.path(), &["merge-file", "-p", "ours", "base", "theirs"]);
+    assert!(out.status.success(), "clean merge expected");
+    String::from_utf8(out.stdout).unwrap().replace('\n', "\r\n")
+}
+
+fn staged_conflict(wt: &Path, path: &str) -> bool {
+    !common::git(wt, &["ls-files", "-u", "--", path]).is_empty()
+}
+
+#[test]
+fn conflict_file_reports_a_line_ending_mismatch_only_when_the_sides_differ() {
+    use cherrypick_masive_lib::cherry_pick::conflict_file;
+    let (_f, store, _s) = eol_setup("b");
+    assert!(conflict_file(&store, "a.txt").unwrap().eol_mismatch);
+
+    let (f, conflicting, clean) = conflict_setup();
+    let store = self::store(&f);
+    start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    assert!(!conflict_file(&store, "a.txt").unwrap().eol_mismatch, "same line endings on both sides");
+}
+
+#[test]
+fn resolve_line_endings_merges_cleanly_keeps_crlf_and_pushes_a_one_line_change() {
+    use cherrypick_masive_lib::cherry_pick::{conflict_file, resolve_line_endings};
+    let (f, store, s) = eol_setup("b");
+    let wt = Path::new(&s.worktree);
+
+    let c = resolve_line_endings(&store, "a.txt").unwrap();
+
+    let content = fs::read(wt.join("a.txt")).unwrap();
+    assert_eq!(String::from_utf8(content).unwrap(), "a\r\nB\r\nc\r\nd\r\n");
+    // No content lost: the same as git's merge ignoring CR, with the target's CRLF.
+    assert_eq!(
+        fs::read_to_string(wt.join("a.txt")).unwrap(),
+        merge_ignoring_cr(LF_BASE, "a\r\nb\r\nc\r\nd\r\n", "a\nB\nc\nd\n")
+    );
+    assert_eq!(c.working.as_deref(), Some("a\r\nB\r\nc\r\nd\r\n"));
+    assert_eq!(c.first_conflict_line, None);
+    assert!(!c.eol_mismatch, "resolved and staged: no stages left");
+    assert!(!staged_conflict(wt, "a.txt"), "clean result is added to the index");
+    assert!(!conflict_file(&store, "a.txt").unwrap().eol_mismatch);
+    // Temp copies are gone: none in the worktree nor in its git dir.
+    assert_eq!(common::git(wt, &["status", "--porcelain", "--untracked-files=all"]), "M  a.txt");
+    let git_dir = common::git(wt, &["rev-parse", "--absolute-git-dir"]);
+    let leftovers: Vec<_> = fs::read_dir(&git_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".merge_file"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    let s = continue_pick(&store).unwrap();
+
+    assert_pushed(&s);
+    assert_eq!(statuses(&s), [PickStatus::Applied]);
+    let numstat = common::git(&f.remote, &["show", "--numstat", "--format=", "cherry-pick/release/test"]);
+    assert_eq!(numstat, "1\t1\ta.txt");
+    let pushed = raw_git(&f.remote, &["show", "cherry-pick/release/test:a.txt"]).stdout;
+    assert_eq!(String::from_utf8(pushed).unwrap(), "a\r\nB\r\nc\r\nd\r\n");
+}
+
+#[test]
+fn resolve_line_endings_keeps_markers_around_real_conflicts_only() {
+    use cherrypick_masive_lib::cherry_pick::resolve_line_endings;
+    let (_f, store, s) = eol_setup("X");
+    let wt = Path::new(&s.worktree);
+
+    let c = resolve_line_endings(&store, "a.txt").unwrap();
+
+    let content = fs::read_to_string(wt.join("a.txt")).unwrap();
+    let lines: Vec<&str> = content.split_inclusive('\n').collect();
+    assert!(lines.iter().all(|l| l.ends_with("\r\n")), "target CRLF everywhere: {content:?}");
+    assert_eq!(lines[0], "a\r\n", "line a is outside the block");
+    assert!(lines[1].starts_with("<<<<<<< "), "{content:?}");
+    assert_eq!(lines[2], "X\r\n");
+    assert_eq!(lines[3], "=======\r\n");
+    assert_eq!(lines[4], "B\r\n");
+    assert!(lines[5].starts_with(">>>>>>> "), "{content:?}");
+    assert_eq!(&lines[6..], ["c\r\n", "d\r\n"], "lines c and d are outside the block");
+    assert_eq!(c.first_conflict_line, Some(2));
+    assert!(staged_conflict(wt, "a.txt"), "not added while markers remain");
+
+    let err = continue_pick(&store).unwrap_err();
+    assert!(err.to_string().contains("unresolved conflict markers in: a.txt"), "{err}");
+}
+
+#[test]
+fn resolve_line_endings_rejects_files_it_cannot_fix_and_leaves_them_unchanged() {
+    use cherrypick_masive_lib::cherry_pick::{conflict_file, resolve_line_endings};
+    // Not a conflicted file of the session.
+    let (_f, store, s) = eol_setup("b");
+    let file = Path::new(&s.worktree).join("a.txt");
+    let before = fs::read(&file).unwrap();
+    let err = resolve_line_endings(&store, "base.txt").unwrap_err();
+    assert!(err.to_string().contains("not a conflicted file"), "{err}");
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    // Same line endings on both sides.
+    let (f, conflicting, clean) = conflict_setup();
+    let store = self::store(&f);
+    let s = start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    let file = Path::new(&s.worktree).join("a.txt");
+    let before = fs::read(&file).unwrap();
+    let err = resolve_line_endings(&store, "a.txt").unwrap_err();
+    assert_eq!(err.to_string(), "no line ending difference to resolve in: a.txt");
+    assert_eq!(fs::read(&file).unwrap(), before);
+
+    // Added on both sides: there is no base to merge from.
+    let f = Fixture::new();
+    f.new_branch("develop", "main");
+    let pick = f.commit("n.txt", "x\nB\n", "JIRA-1 add n", "Ana", "2026-02-02T10:00:00");
+    f.new_branch("release", "main");
+    f.commit("n.txt", "x\r\ny\r\n", "release add n", "Ana", "2026-02-02T11:00:00");
+    f.git(&["push", "-q", "origin", "release"]);
+    let store = self::store(&f);
+    let s = start(&store, &f.worktrees(), request(&f, &[&pick])).unwrap();
+    assert_eq!(s.state, SessionState::Conflict { files: vec!["n.txt".into()] });
+    assert!(!conflict_file(&store, "n.txt").unwrap().eol_mismatch, "hidden without a base");
+    let file = Path::new(&s.worktree).join("n.txt");
+    let before = fs::read(&file).unwrap();
+    let err = resolve_line_endings(&store, "n.txt").unwrap_err();
+    assert_eq!(err.to_string(), "the file has no common base to merge from: n.txt");
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert!(staged_conflict(Path::new(&s.worktree), "n.txt"));
+}
+
+// ---- S11: compare target vs commit -------------------------------------------------
+
+/// Removed and added lines of a unified patch, headers left out.
+fn changed(patch: &str) -> (Vec<String>, Vec<String>) {
+    let body = patch.lines().skip_while(|l| !l.starts_with("@@"));
+    let (mut del, mut add) = (Vec::new(), Vec::new());
+    for l in body {
+        let l = l.trim_end_matches('\r');
+        if let Some(t) = l.strip_prefix('-') {
+            del.push(t.to_string());
+        } else if let Some(t) = l.strip_prefix('+') {
+            add.push(t.to_string());
+        }
+    }
+    (del, add)
+}
+
+#[test]
+fn conflict_compare_shows_only_the_real_change_when_ignoring_line_endings() {
+    use cherrypick_masive_lib::cherry_pick::conflict_compare;
+    let (_f, store, _s) = eol_setup("b");
+
+    let patch = conflict_compare(&store, "a.txt", true).unwrap();
+    assert_eq!(changed(&patch), (vec!["b".to_string()], vec!["B".to_string()]), "{patch}");
+    let context: Vec<&str> = patch.lines().filter(|l| l.starts_with(' ')).map(|l| l.trim_end_matches('\r')).collect();
+    assert_eq!(context, [" a", " c", " d"], "the whole file is in the patch: {patch}");
+
+    let patch = conflict_compare(&store, "a.txt", false).unwrap();
+    let (del, add) = changed(&patch);
+    assert_eq!(del, ["a", "b", "c", "d"], "every CRLF line differs: {patch}");
+    assert_eq!(add, ["a", "B", "c", "d"], "{patch}");
+}
+
+#[test]
+fn conflict_compare_only_reads_conflicted_files_of_a_paused_session() {
+    use cherrypick_masive_lib::cherry_pick::conflict_compare;
+    let (f, conflicting, clean) = conflict_setup();
+    let store = store(&f);
+    assert!(conflict_compare(&store, "a.txt", true).is_err(), "no session");
+    start(&store, &f.worktrees(), request(&f, &[&conflicting, &clean])).unwrap();
+    let err = conflict_compare(&store, "b.txt", true).unwrap_err();
+    assert!(err.to_string().contains("not a conflicted file"), "{err}");
+    assert!(conflict_compare(&store, "../outside.txt", true).is_err());
+
+    let patch = conflict_compare(&store, "a.txt", true).unwrap();
+    assert_eq!(changed(&patch), (vec!["release".to_string()], vec!["develop".to_string()]), "{patch}");
+}

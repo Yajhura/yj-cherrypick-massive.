@@ -1,11 +1,12 @@
 import { memo, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Copy, GitCommitHorizontal, History, LoaderCircle, Search, X } from "lucide-react";
-import { api, Blame, Branch, Commit, errorMessage, FileContent } from "../api";
+import { ChevronDown, ChevronUp, Copy, FolderTree, GitCommitHorizontal, History, LoaderCircle, Search, TextSearch, X } from "lucide-react";
+import { api, Blame, Branch, CodeMatch, Commit, errorMessage, FileContent } from "../api";
 import { languageFor, markRanges, Range, Segment } from "../diffModel";
 import { blameCard, findMatches } from "../explorerModel";
 import { highlightLines, toLines } from "../highlight";
 import { BranchPicker } from "./BranchPicker";
 import { ExplorerTree } from "./ExplorerTree";
+import { CodeSearch } from "./CodeSearch";
 import { formatDate } from "./CommitList";
 import { useI18n } from "../i18n";
 
@@ -24,6 +25,16 @@ interface Props {
   active: boolean;
   onOpenCommit: (hash: string) => void;
   notify: (text: string, error?: boolean) => void;
+  /** Bumped by Ctrl+Shift+F: show the code search and focus its input. */
+  searchRequest: number;
+}
+
+/** A code search result being shown: its line is marked and its matches highlighted. */
+interface Target {
+  path: string;
+  /** 0-based. */
+  line: number;
+  ranges: Range[];
 }
 
 interface RowProps {
@@ -64,7 +75,7 @@ const FileRow = memo(function FileRow({ line, index, hits, same, pinned, current
 });
 
 /** The Files tab: a branch's tree, the chosen file and who changed each line. */
-export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, filesError, path, onPath, ticketPattern, active, onOpenCommit, notify }: Props) {
+export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, filesError, path, onPath, ticketPattern, active, onOpenCommit, notify, searchRequest }: Props) {
   const { t, te } = useI18n();
   const [file, setFile] = useState<FileContent | null>(null);
   const [blame, setBlame] = useState<Blame | null>(null);
@@ -79,6 +90,34 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
   const [history, setHistory] = useState<Commit[] | null>(null);
   const findRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Left pane: the file tree or the code search; both stay mounted so each keeps its state.
+  const [pane, setPane] = useState<"files" | "search">("files");
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [target, setTarget] = useState<Target | null>(null);
+
+  const openSearch = () => {
+    setPane("search");
+    setSearchFocus((k) => k + 1);
+  };
+
+  useEffect(() => {
+    if (searchRequest > 0) openSearch();
+  }, [searchRequest]);
+
+  // Another branch: a result of the previous one no longer applies.
+  useEffect(() => setTarget(null), [rev]);
+
+  const openMatch = useCallback(
+    (match: CodeMatch) => {
+      setTarget({ path: match.path, line: match.line - 1, ranges: match.ranges });
+      onPath(match.path);
+    },
+    [onPath],
+  );
+  const pickFile = (p: string) => {
+    setTarget(null);
+    onPath(p);
+  };
 
   useEffect(() => {
     setFile(null);
@@ -135,6 +174,15 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
   const card = blame && shown ? blameCard(blame, shown.line) : null;
   const same = useMemo(() => new Set(card?.lines ?? []), [card?.hash]);
 
+  const shownTarget = target && target.path === path && content !== null ? target : null;
+  const targetHits = useMemo(() => (shownTarget ? shownTarget.ranges.map((range) => ({ range, index: -1 })) : []), [shownTarget]);
+
+  // The code search result scrolls into view once its file is loaded.
+  useEffect(() => {
+    if (!shownTarget) return;
+    scrollRef.current?.querySelector(`[data-line="${shownTarget.line}"]`)?.scrollIntoView({ block: "center" });
+  }, [shownTarget]);
+
   // The current match scrolls into view.
   useEffect(() => {
     if (current < 0) return;
@@ -144,7 +192,7 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "f" && e.ctrlKey && content !== null) {
+      if (e.key.toLowerCase() === "f" && e.ctrlKey && !e.shiftKey && content !== null) {
         e.preventDefault();
         setFindOpen(true);
         window.setTimeout(() => findRef.current?.select(), 0);
@@ -188,7 +236,20 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
         </div>
       )}
       <div className={`viewer-body${historyOpen && path ? " with-history" : ""}`}>
-        <ExplorerTree files={files} selected={path} onSelect={onPath} />
+        <div className="files-left">
+          <div className="pane-switch" role="group">
+            <button type="button" className={`btn ghost${pane === "files" ? " on" : ""}`} aria-pressed={pane === "files"} onClick={() => setPane("files")}>
+              <FolderTree size={14} aria-hidden="true" /> {t("files.paneFiles")}
+            </button>
+            <button type="button" className={`btn ghost${pane === "search" ? " on" : ""}`} aria-pressed={pane === "search"} onClick={openSearch} title={`${t("codeSearch.label")} (Ctrl+Shift+F)`}>
+              <TextSearch size={14} aria-hidden="true" /> {t("files.paneSearch")}
+            </button>
+          </div>
+          <div className="files-left-body" hidden={pane !== "files"}>
+            <ExplorerTree files={files} selected={path} onSelect={pickFile} />
+          </div>
+          <CodeSearch repoRoot={repoRoot} rev={rev} focusKey={searchFocus} hidden={pane !== "search"} onOpen={openMatch} />
+        </div>
         <div className="viewer-main">
           {path && (
             <div className="file-head">
@@ -252,7 +313,9 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
             {content !== null && (
               <div className="diff-table full blame-table" role="table" aria-label={path ?? ""} onMouseLeave={() => setHover(null)}>
                 {segs.map((line, i) => {
-                  const hits = byLine.get(i);
+                  const found = byLine.get(i);
+                  const isTarget = shownTarget?.line === i;
+                  const hits = isTarget ? (found ? [...found, ...targetHits] : targetHits) : found;
                   return (
                     <FileRow
                       key={i}
@@ -261,7 +324,7 @@ export function FilesTab({ repoRoot, branches, rev, onRev, files, filesLoading, 
                       hits={hits}
                       same={same.has(i)}
                       pinned={pinned?.line === i}
-                      current={!!hits && hits.some((h) => h.index === current)}
+                      current={isTarget || (!!found && found.some((h) => h.index === current))}
                       onEnter={onEnter}
                       onPick={onPick}
                     />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, Author, Commit, CommitDiff, CommitList, CommitQuery, errorMessage, FileStat } from "./api";
 import { rangeBetween } from "./basket";
 import { isSelectable } from "./components/CommitList";
+import { shouldClearDates } from "./filters";
 import { onlyToday } from "./selection";
 
 export interface Filters {
@@ -12,6 +13,8 @@ export interface Filters {
   until: string;
   text: string;
   ticket: string;
+  /** Hash prefixes separated by spaces, commas or semicolons. */
+  hash: string;
   hideApplied: boolean;
   hideMerges: boolean;
 }
@@ -23,6 +26,7 @@ export const emptyFilters: Filters = {
   until: "",
   text: "",
   ticket: "",
+  hash: "",
   hideApplied: false,
   hideMerges: false,
 };
@@ -30,14 +34,17 @@ export const emptyFilters: Filters = {
 /** Loads the commit list for the current branch and filters, debounced while typing. */
 export function useCommits(repo: string | null, source: string | null, filters: Filters, ticketPattern: string, reloadKey: number) {
   const [list, setList] = useState<CommitList | null>(null);
+  /** The query that produced `list`. */
+  const [listQuery, setListQuery] = useState<CommitQuery | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { target, authors, since, until, text, ticket } = filters;
+  const { target, authors, since, until, text, ticket, hash } = filters;
   const authorsKey = authors.join(",");
   useEffect(() => {
     if (!repo || !source) {
       setList(null);
+      setListQuery(null);
       return;
     }
     let cancelled = false;
@@ -49,6 +56,7 @@ export function useCommits(repo: string | null, source: string | null, filters: 
       until: until || undefined,
       text: text || undefined,
       ticket: ticket || undefined,
+      hash: hash.trim() || undefined,
       ticketPattern,
     };
     setLoading(true);
@@ -58,6 +66,7 @@ export function useCommits(repo: string | null, source: string | null, filters: 
         .then((result) => {
           if (cancelled) return;
           setList(result);
+          setListQuery(query);
           setError(null);
         })
         .catch((e) => !cancelled && setError(errorMessage(e)))
@@ -67,9 +76,9 @@ export function useCommits(repo: string | null, source: string | null, filters: 
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [repo, source, target, authorsKey, since, until, text, ticket, ticketPattern, reloadKey]);
+  }, [repo, source, target, authorsKey, since, until, text, ticket, hash, ticketPattern, reloadKey]);
 
-  return { list, loading, error };
+  return { list, listQuery, loading, error };
 }
 
 interface Detail {
@@ -78,7 +87,7 @@ interface Detail {
 }
 
 /** Stat and diff of the active commit; the next commit is prefetched so J/K feels instant. */
-export function useCommitDetail(repo: string | null, active: Commit | null, next: Commit | null) {
+export function useCommitDetail(repo: string | null, active: Commit | null, next: Commit | null, ignoreCr: boolean) {
   const cache = useRef(new Map<string, Promise<Detail>>());
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(false);
@@ -86,12 +95,12 @@ export function useCommitDetail(repo: string | null, active: Commit | null, next
 
   useEffect(() => {
     cache.current.clear();
-  }, [repo]);
+  }, [repo, ignoreCr]);
 
   const load = (hash: string): Promise<Detail> => {
     let entry = cache.current.get(hash);
     if (!entry && repo) {
-      entry = Promise.all([api.commitStat(repo, hash), api.commitDiff(repo, hash)]).then(([stat, diff]) => ({ stat, diff }));
+      entry = Promise.all([api.commitStat(repo, hash, ignoreCr), api.commitDiff(repo, hash, ignoreCr)]).then(([stat, diff]) => ({ stat, diff }));
       entry.catch(() => cache.current.delete(hash));
       cache.current.set(hash, entry);
       if (cache.current.size > 40) {
@@ -119,7 +128,7 @@ export function useCommitDetail(repo: string | null, active: Commit | null, next
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repo, active?.hash, next?.hash]);
+  }, [repo, active?.hash, next?.hash, ignoreCr]);
 
   return { detail, loading, error };
 }
@@ -147,7 +156,21 @@ export function useBranchView(repo: string | null, ticketPattern: string, reload
     };
   }, [repo, source, reloadKey]);
 
-  const { list, loading, error } = useCommits(repo, source, filters, ticketPattern, reloadKey);
+  const { list, listQuery, loading, error } = useCommits(repo, source, filters, ticketPattern, reloadKey);
+
+  /** Set when a hash was not found between the chosen dates and the dates were cleared; any filter change hides it. */
+  const [datesCleared, setDatesCleared] = useState(false);
+  useEffect(() => {
+    if (!list || !listQuery || listQuery.source !== source) return;
+    // Only act on the result of the filters still on screen.
+    const current = filters.hash.trim() || undefined;
+    if (listQuery.hash !== current || listQuery.since !== (filters.since || undefined) || listQuery.until !== (filters.until || undefined)) return;
+    if (shouldClearDates(listQuery, list.commits.length)) {
+      setFilters((f) => ({ ...f, since: "", until: "" }));
+      setDatesCleared(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, listQuery]);
   const visible = useMemo(() => {
     const commits = list?.commits ?? [];
     return commits.filter((c) => !(filters.hideApplied && c.alreadyInTarget) && !(filters.hideMerges && c.isMerge));
@@ -159,6 +182,7 @@ export function useBranchView(repo: string | null, ticketPattern: string, reload
   const reset = (branch: string | null) => {
     setSource(branch);
     setFilters(onlyToday(emptyFilters, new Date()));
+    setDatesCleared(false);
     setSelected(new Map());
     setActiveIndex(0);
   };
@@ -167,12 +191,14 @@ export function useBranchView(repo: string | null, ticketPattern: string, reload
   const selectBranch = (name: string) => {
     setSource(name);
     setFilters((f) => onlyToday(f, new Date()));
+    setDatesCleared(false);
     setSelected(new Map());
     setActiveIndex(0);
   };
 
   const changeFilters = (patch: Partial<Filters>) => {
     setFilters((f) => ({ ...f, ...patch, hideApplied: (patch.target ?? f.target) ? (patch.hideApplied ?? f.hideApplied) : false }));
+    setDatesCleared(false);
     setActiveIndex(0);
   };
 
@@ -204,8 +230,12 @@ export function useBranchView(repo: string | null, ticketPattern: string, reload
     active: visible[safeIndex] ?? null,
     reset,
     selectBranch,
+    datesCleared,
     changeFilters,
-    clearFilters: () => setFilters(emptyFilters),
+    clearFilters: () => {
+      setFilters(emptyFilters);
+      setDatesCleared(false);
+    },
     setActiveIndex,
     toggle,
     selectRange,

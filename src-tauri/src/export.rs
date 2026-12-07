@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rust_xlsxwriter::{Format, Workbook, XlsxError};
+use rust_xlsxwriter::{DataValidation, Format, Workbook, XlsxError};
 use serde::Deserialize;
 
 use crate::commits::Commit;
@@ -18,6 +18,13 @@ pub enum ExportFormat {
 
 const HEADERS: [&str; 7] = ["Hash", "Date", "Author", "Email", "Subject", "Tickets", "Merge"];
 
+/// Empty columns of the CSV and XLSX exports where teammates mark the commits to pick
+/// ("Incluir": Si/No) and leave a note; "Import choices" reads them back.
+pub const CHOICE_HEADERS: [&str; 2] = ["Incluir", "Comentario"];
+
+/// The values of the Incluir dropdown in the XLSX export.
+const CHOICE_VALUES: [&str; 2] = ["Si", "No"];
+
 fn row(c: &Commit) -> [String; 7] {
     [
         c.hash.clone(),
@@ -33,9 +40,9 @@ fn row(c: &Commit) -> [String; 7] {
 pub fn to_csv(commits: &[Commit]) -> AppResult<String> {
     let mut writer = csv::Writer::from_writer(Vec::new());
     let err = |e: csv::Error| AppError::Export(e.to_string());
-    writer.write_record(HEADERS).map_err(err)?;
+    writer.write_record(HEADERS.iter().chain(CHOICE_HEADERS.iter())).map_err(err)?;
     for c in commits {
-        writer.write_record(row(c)).map_err(err)?;
+        writer.write_record(row(c).iter().map(String::as_str).chain(["", ""])).map_err(err)?;
     }
     let bytes = writer.into_inner().map_err(|e| AppError::Export(e.to_string()))?;
     // BOM so Excel opens the file as UTF-8.
@@ -71,7 +78,7 @@ pub fn write_xlsx(commits: &[Commit], path: &Path) -> AppResult<()> {
     let sheet = workbook.add_worksheet();
     sheet.set_name("History").map_err(err)?;
     let bold = Format::new().set_bold();
-    for (col, header) in HEADERS.iter().enumerate() {
+    for (col, header) in HEADERS.iter().chain(CHOICE_HEADERS.iter()).enumerate() {
         sheet.write_string_with_format(0, col as u16, *header, &bold).map_err(err)?;
     }
     for (i, c) in commits.iter().enumerate() {
@@ -79,12 +86,19 @@ pub fn write_xlsx(commits: &[Commit], path: &Path) -> AppResult<()> {
             sheet.write_string(i as u32 + 1, col as u16, value).map_err(err)?;
         }
     }
-    for (col, width) in [42, 26, 24, 30, 70, 20, 8].into_iter().enumerate() {
+    for (col, width) in [42, 26, 24, 30, 70, 20, 8, 10, 40].into_iter().enumerate() {
         sheet.set_column_width(col as u16, width).map_err(err)?;
+    }
+    let include_col = HEADERS.len() as u16;
+    if !commits.is_empty() {
+        let dropdown = DataValidation::new().allow_list_strings(&CHOICE_VALUES).map_err(err)?;
+        sheet
+            .add_data_validation(1, include_col, commits.len() as u32, include_col, &dropdown)
+            .map_err(err)?;
     }
     sheet.set_freeze_panes(1, 0).map_err(err)?;
     sheet
-        .autofilter(0, 0, commits.len() as u32, HEADERS.len() as u16 - 1)
+        .autofilter(0, 0, commits.len() as u32, include_col + CHOICE_HEADERS.len() as u16 - 1)
         .map_err(err)?;
     workbook.save(path).map_err(err)?;
     Ok(())
