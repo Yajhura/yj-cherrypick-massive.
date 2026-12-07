@@ -190,7 +190,7 @@ input[type="checkbox"]:disabled { border-color: var(--line); background-color: v
 
 .center { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); }
 .filters {
-  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(148px, auto) minmax(148px, auto); gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.4fr) minmax(148px, auto) minmax(148px, auto); gap: 8px;
   padding: 10px 12px; background: var(--pane); border-bottom: 1px solid var(--line);
 }
 .filters .row2 { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12px; }

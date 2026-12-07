@@ -19,7 +19,7 @@ The app pushes the new branch when every commit is applied. You then open the pu
 
 | Tab | Shortcut | Use it to |
 |-----|----------|-----------|
-| History | Alt+1 | Filter a branch's commits (text, ticket, author, dates, "missing from" a target), select them, view stat and diff, export the view. |
+| History | Alt+1 | Filter a branch's commits (text, ticket, hash, author, dates, "missing from" a target), select them, view stat and diff, export the view. The **Hash** filter takes the start of one or more hashes (full or short, any case, separated by spaces, commas or semicolons); if a hash is not found between the chosen dates, the dates are cleared and the list reloads, with a short notice. |
 | Cherry-pick | Alt+2 | Apply the selected commits to one or more targets, follow progress, resolve conflicts, see the summary. |
 | Code | Alt+3 | Read a commit file by file: folder tree, side by side or unified diff, word-level changes, change navigator. |
 | Branches | Alt+4 | Compare 2 to 4 branches side by side, each with its own filters and selection. |

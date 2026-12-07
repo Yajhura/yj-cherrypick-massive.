@@ -47,6 +47,9 @@ pub struct CommitQuery {
     /// Exact ticket id, matched against tickets extracted with `ticket_pattern`.
     pub ticket: Option<String>,
     pub ticket_pattern: String,
+    /// Hash prefixes (case-insensitive) separated by spaces, commas or semicolons;
+    /// a commit matches when its hash starts with any of them. Non-hex input matches nothing.
+    pub hash: Option<String>,
     pub limit: Option<usize>,
 }
 
@@ -250,7 +253,25 @@ pub fn commits_in_target(git: &Git, hashes: &[String], target: &str) -> AppResul
     Ok(found)
 }
 
-fn matches(c: &Commit, q: &CommitQuery) -> bool {
+/// Lowercase hex prefixes of the hash filter, or `None` when the filter is blank.
+/// Tokens that are not hex are dropped, so an all-invalid filter matches nothing.
+fn hash_prefixes(value: &Option<String>) -> Option<Vec<String>> {
+    let raw = non_empty(value)?;
+    Some(
+        raw.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_ascii_lowercase)
+            .collect(),
+    )
+}
+
+fn matches(c: &Commit, q: &CommitQuery, hashes: Option<&[String]>) -> bool {
+    if let Some(prefixes) = hashes {
+        let hash = c.hash.to_ascii_lowercase();
+        if !prefixes.iter().any(|p| hash.starts_with(p.as_str())) {
+            return false;
+        }
+    }
     if let Some(author) = non_empty(&q.author) {
         let a = author.to_lowercase();
         if !c.author_name.to_lowercase().contains(&a) && !c.author_email.to_lowercase().contains(&a) {
@@ -292,9 +313,10 @@ pub fn list_commits(git: &Git, q: &CommitQuery) -> AppResult<CommitList> {
     args.push("--".into());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
 
+    let hashes = hash_prefixes(&q.hash);
     let mut commits: Vec<Commit> = parse_log(&git.run(&args)?, &re)
         .into_iter()
-        .filter(|c| matches(c, q))
+        .filter(|c| matches(c, q, hashes.as_deref()))
         .collect();
 
     if let Some(t) = target {

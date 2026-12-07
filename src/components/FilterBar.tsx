@@ -66,6 +66,17 @@ export const FilterBar = forwardRef<HTMLInputElement, Props>(function FilterBar(
         <span>{t("filters.ticket")}</span>
         <input className="input" placeholder="PAY-123" value={filters.ticket} onChange={(e) => onChange({ ticket: e.target.value })} />
       </label>
+      <label className="field" title={t("filters.hashTitle")}>
+        <span>{t("filters.hash")}</span>
+        <input
+          className="input mono"
+          placeholder="abc1234"
+          spellCheck={false}
+          autoComplete="off"
+          value={filters.hash}
+          onChange={(e) => onChange({ hash: e.target.value })}
+        />
+      </label>
       <div className="field">
         <span>{t("filters.author")}</span>
         <AuthorPicker authors={authors} selected={filters.authors} onChange={(emails) => onChange({ authors: emails })} />

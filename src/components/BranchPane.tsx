@@ -46,6 +46,12 @@ export const BranchPane = forwardRef<HTMLDivElement, Props>(function BranchPane(
         onChange={view.changeFilters}
       />
       {notices}
+      {view.datesCleared && (
+        <div className="notice warn" role="status">
+          <TriangleAlert size={16} />
+          <span className="grow">{t("filters.hashDatesCleared")}</span>
+        </div>
+      )}
       {error && (
         <div className="notice error" role="alert">
           <TriangleAlert size={16} />

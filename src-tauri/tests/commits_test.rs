@@ -112,6 +112,63 @@ fn rejects_invalid_ticket_pattern_and_missing_source() {
 }
 
 #[test]
+fn filters_by_hash_prefix_full_short_uppercase_or_several() {
+    let f = develop_fixture();
+    let git = Git::new(&f.repo);
+    let a = f.git(&["log", "--format=%H", "--grep=JIRA-1 add a", "develop"]).trim().to_string();
+    let b = f.git(&["log", "--format=%H", "--grep=JIRA-2 add b", "develop"]).trim().to_string();
+    let subjects = |q: CommitQuery| -> Vec<String> {
+        list_commits(&git, &q).unwrap().commits.into_iter().map(|c| c.subject).collect()
+    };
+    let by_hash = |h: &str| CommitQuery { hash: Some(h.into()), ..query("develop") };
+
+    assert_eq!(subjects(by_hash(&a)), ["JIRA-1 add a"]);
+    assert_eq!(subjects(by_hash(&a[..7])), ["JIRA-1 add a"]);
+    assert_eq!(subjects(by_hash(&format!("  {}  ", a[..7].to_uppercase()))), ["JIRA-1 add a"]);
+    assert_eq!(
+        subjects(by_hash(&format!("{}, {};{} ", &a[..8], &b[..10], &b[..7]))),
+        ["JIRA-2 add b", "JIRA-1 add a"]
+    );
+    assert!(subjects(by_hash("xyz")).is_empty());
+    assert!(subjects(by_hash("develop")).is_empty());
+    // Blank means no hash filter.
+    assert_eq!(subjects(by_hash("   ")).len(), 5);
+}
+
+#[test]
+fn hash_filter_combines_with_the_other_filters() {
+    let f = develop_fixture();
+    let git = Git::new(&f.repo);
+    let a = f.git(&["log", "--format=%H", "--grep=JIRA-1 add a", "develop"]).trim().to_string();
+    let b = f.git(&["log", "--format=%H", "--grep=JIRA-2 add b", "develop"]).trim().to_string();
+    let both = format!("{} {}", &a[..7], &b[..7]);
+    let subjects = |q: CommitQuery| -> Vec<String> {
+        list_commits(&git, &q).unwrap().commits.into_iter().map(|c| c.subject).collect()
+    };
+
+    assert_eq!(
+        subjects(CommitQuery { hash: Some(both.clone()), author: Some("bruno".into()), ..query("develop") }),
+        ["JIRA-2 add b"]
+    );
+    assert_eq!(
+        subjects(CommitQuery { hash: Some(both.clone()), text: Some("add a".into()), ..query("develop") }),
+        ["JIRA-1 add a"]
+    );
+    // A date range that excludes the commit leaves nothing.
+    assert!(subjects(CommitQuery {
+        hash: Some(a[..7].into()),
+        since: Some("2026-03-01".into()),
+        until: Some("2026-03-31".into()),
+        ..query("develop")
+    })
+    .is_empty());
+    // Limit and truncated apply after the hash filter.
+    let list = list_commits(&git, &CommitQuery { hash: Some(both), limit: Some(1), ..query("develop") }).unwrap();
+    assert_eq!(list.commits.len(), 1);
+    assert!(list.truncated);
+}
+
+#[test]
 fn limit_truncates_the_list() {
     let f = develop_fixture();
     let list = list_commits(&Git::new(&f.repo), &CommitQuery { limit: Some(2), ..query("develop") }).unwrap();

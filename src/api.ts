@@ -58,6 +58,8 @@ export interface CommitQuery {
   until?: string;
   text?: string;
   ticket?: string;
+  /** Hash prefixes separated by spaces, commas or semicolons (case-insensitive). */
+  hash?: string;
   ticketPattern: string;
   limit?: number;
 }
