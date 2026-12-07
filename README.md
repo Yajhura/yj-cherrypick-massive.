@@ -2,7 +2,7 @@
 
 A Windows desktop app for mass cherry-picks. Pick N commits by ticket, author, text or date, apply them to one or several target branches in an isolated worktree, resolve conflicts in your IDE, and push a new branch ready for a pull request. Your working copy is never touched.
 
-It also browses a branch's history, files and blame, and exports commit lists to XLSX, CSV, Markdown or TXT.
+It also browses a branch's history, files and blame, and exports commit lists to XLSX, CSV, Markdown or TXT; teammates can mark an exported XLSX and the app reads their choices back.
 
 Built with Tauri 2 (Rust) and React. It drives the `git` CLI you already have, with your credentials.
 
@@ -19,7 +19,7 @@ The app pushes the new branch when every commit is applied. You then open the pu
 
 | Tab | Shortcut | Use it to |
 |-----|----------|-----------|
-| History | Alt+1 | Filter a branch's commits (text, ticket, hash, author, dates, "missing from" a target), select them, view stat and diff, export the view. The **Hash** filter takes the start of one or more hashes (full or short, any case, separated by spaces, commas or semicolons); if a hash is not found between the chosen dates, the dates are cleared and the list reloads, with a short notice. |
+| History | Alt+1 | Filter a branch's commits (text, ticket, hash, author, dates, "missing from" a target), select them, view stat and diff, export the selection or the view, import teammates' choices from Excel. The **Hash** filter takes the start of one or more hashes (full or short, any case, separated by spaces, commas or semicolons); if a hash is not found between the chosen dates, the dates are cleared and the list reloads, with a short notice. |
 | Cherry-pick | Alt+2 | Apply the selected commits to one or more targets, follow progress, resolve conflicts, see the summary. |
 | Code | Alt+3 | Read a commit file by file: folder tree, side by side or unified diff, word-level changes, change navigator. |
 | Branches | Alt+4 | Compare 2 to 4 branches side by side, each with its own filters and selection. |
@@ -56,6 +56,23 @@ Press **F1** in any tab to search a file by name or path, and **Ctrl+Shift+F** t
 | **Export txt** | Saves the selection as `<hash>  # subject (author)`, one per line. |
 | **Add by hash** | Pastes hashes (a teammate's txt works as is; text after `#` is ignored). |
 | **Import txt** | Adds the commits of a txt file; they merge with the list, which stays oldest first. |
+
+## Export
+
+The toolbar's **Export** menu offers each format (Excel `.xlsx`, CSV, Markdown, hash list `.txt`) twice: **Selected (N)** writes the commits selected in History, in the order of the list (selected commits outside the current list go last), and **All visible (M)** writes every commit the list shows. Selected is disabled while nothing is selected.
+
+The XLSX and CSV exports end with two empty columns for teammates: **Incluir** and **Comentario**. In the XLSX, every Incluir cell has a **Si / No** dropdown; the header row is frozen and has filters. Markdown and TXT are unchanged.
+
+## Teammates' choices
+
+1. Export the candidates as XLSX (Selected or All visible) and send the file.
+2. The teammate marks each commit in **Incluir** (the dropdown), or in a column of their own. Accepted yes: `si`, `sí`, `s`, `yes`, `y`, `x`, `ok`, `1`, `TRUE`, `verdadero`, `✓`, `✔`, `☑`, `✅`. Accepted no: `no`, `n`, `0`, `FALSE`, `falso`, `✗`, `✘`, `☐`, `❌`. Case, accents and spaces do not matter; an empty cell is no answer.
+3. In History, **Import choices (Excel)** reads the file (`.xlsx` or `.csv`, first worksheet). The hash column is the `Hash` header or the column of hash-shaped values; the decision column is `Incluir`, or a column of yes/no values. When that is not clear, the app shows a preview and asks for both columns.
+4. A summary shows the yes (checked), no, no-answer, unrecognized values (with row numbers) and hashes not found. Confirming checks every yes commit in History, on top of your own selection: nothing you checked is unchecked and commits marked no stay unchecked. Commits are found in every branch.
+5. Each chosen commit shows a **chosen by \<file\>** badge (the tooltip lists what every file said). Import several files and a commit is checked when at least one says yes; when another file says no, the badge turns yellow and says **disagreement**. Chosen commits outside the current filters stay selected and a notice offers **Show them**, which fills the Hash filter with them. Clearing the selection clears the badges.
+6. Add your own picks and use **Load into Cherry-pick** as usual.
+
+Excel's floating form-control checkboxes (Developer tab) are not linked to any cell, so they cannot be read. Use the Incluir dropdown, Excel's cell checkboxes (Insert > Checkbox, which store TRUE/FALSE in the cell), or plain Si/No text.
 
 ## Settings
 

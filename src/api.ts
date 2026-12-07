@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ChoiceSheet } from "./choicesModel";
 
 export interface Branch {
   name: string;
@@ -336,4 +337,6 @@ export const api = {
     invoke<CodeSearchResult>("search_code", { repo, rev, query, options }),
   exportCommits: (commits: Commit[], format: ExportFormat, path: string) =>
     invoke<void>("export_commits", { commits, format, path }),
+  /** First worksheet of a teammate's xlsx (or a csv) as text, for "Import choices". */
+  readChoices: (path: string) => invoke<ChoiceSheet>("read_choices", { path }),
 };

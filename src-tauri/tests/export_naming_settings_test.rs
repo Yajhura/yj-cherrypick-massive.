@@ -27,11 +27,73 @@ fn csv_has_bom_header_and_quoted_values() {
     let csv = to_csv(&[commit("fix, \"quoted\"", &["JIRA-1", "OPS-2"], false)]).unwrap();
     assert!(csv.starts_with('\u{FEFF}'));
     let lines: Vec<&str> = csv.trim_start_matches('\u{FEFF}').lines().collect();
-    assert_eq!(lines[0], "Hash,Date,Author,Email,Subject,Tickets,Merge");
+    // The two empty columns at the end are for teammates' choices.
+    assert_eq!(lines[0], "Hash,Date,Author,Email,Subject,Tickets,Merge,Incluir,Comentario");
     assert_eq!(
         lines[1],
-        "0123456789abcdef0123456789abcdef01234567,2026-02-01T10:00:00+00:00,Ana,ana@example.com,\"fix, \"\"quoted\"\"\",\"JIRA-1, OPS-2\",no"
+        "0123456789abcdef0123456789abcdef01234567,2026-02-01T10:00:00+00:00,Ana,ana@example.com,\"fix, \"\"quoted\"\"\",\"JIRA-1, OPS-2\",no,,"
     );
+}
+
+fn xlsx_part(path: &std::path::Path, name: &str) -> String {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut text = String::new();
+    archive.by_name(name).unwrap().read_to_string(&mut text).unwrap();
+    text
+}
+
+fn xlsx_rows(path: &std::path::Path) -> Vec<Vec<String>> {
+    use calamine::{open_workbook_auto, Reader};
+    let mut workbook = open_workbook_auto(path).unwrap();
+    let range = workbook.worksheet_range_at(0).unwrap().unwrap();
+    range.rows().map(|r| r.iter().map(|c| c.to_string()).collect()).collect()
+}
+
+#[test]
+fn xlsx_adds_incluir_with_a_si_no_dropdown_and_comentario() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h.xlsx");
+    let mut second = commit("two", &[], false);
+    second.hash = "fedcba9876543210fedcba9876543210fedcba98".into();
+    export(&[commit("one", &["JIRA-1"], false), second], ExportFormat::Xlsx, &path).unwrap();
+
+    let rows = xlsx_rows(&path);
+    assert_eq!(rows[0], ["Hash", "Date", "Author", "Email", "Subject", "Tickets", "Merge", "Incluir", "Comentario"]);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(&rows[1][..7], ["0123456789abcdef0123456789abcdef01234567", "2026-02-01T10:00:00+00:00", "Ana", "ana@example.com", "one", "JIRA-1", "no"]);
+    assert_eq!(&rows[2][7..], ["", ""], "Incluir and Comentario start empty");
+
+    let sheet = xlsx_part(&path, "xl/worksheets/sheet1.xml");
+    assert!(sheet.contains(r#"<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" sqref="H2:H3">"#), "{sheet}");
+    assert!(sheet.contains(r#"<formula1>"Si,No"</formula1>"#), "{sheet}");
+    assert!(sheet.contains(r#"<autoFilter ref="A1:I3"/>"#), "{sheet}");
+    assert!(sheet.contains(r#"state="frozen""#), "the header row is frozen");
+}
+
+#[test]
+fn xlsx_of_a_selection_has_only_those_commits_in_the_given_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("selected.xlsx");
+    let mut commits = Vec::new();
+    for (i, subject) in ["first", "second", "third"].iter().enumerate() {
+        let mut c = commit(subject, &[], false);
+        c.hash = format!("{i}{}", &c.hash[1..]);
+        commits.push(c);
+    }
+    let selection = [commits[2].clone(), commits[0].clone()];
+    export(&selection, ExportFormat::Xlsx, &path).unwrap();
+    let subjects: Vec<String> = xlsx_rows(&path).iter().skip(1).map(|r| r[4].clone()).collect();
+    assert_eq!(subjects, ["third", "first"]);
+}
+
+#[test]
+fn xlsx_with_no_commits_still_has_the_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty.xlsx");
+    export(&[], ExportFormat::Xlsx, &path).unwrap();
+    assert_eq!(xlsx_rows(&path), vec![vec!["Hash", "Date", "Author", "Email", "Subject", "Tickets", "Merge", "Incluir", "Comentario"]]);
+    assert!(!xlsx_part(&path, "xl/worksheets/sheet1.xml").contains("dataValidation"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 pub mod cherry_pick;
+pub mod choices;
 pub mod commits;
 pub mod editor;
 pub mod explorer;
@@ -363,6 +364,12 @@ async fn export_commits(commits: Vec<Commit>, format: ExportFormat, path: String
     blocking(move || export::export(&commits, format, std::path::Path::new(&path))).await
 }
 
+/// Reads the first worksheet of a teammate's xlsx (or a csv) for "Import choices".
+#[tauri::command]
+async fn read_choices(path: String) -> AppResult<choices::ChoiceSheet> {
+    blocking(move || choices::read_choices(std::path::Path::new(&path))).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -429,6 +436,7 @@ pub fn run() {
             clear_runs,
             open_in_editor,
             export_commits,
+            read_choices,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

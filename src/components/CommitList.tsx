@@ -5,8 +5,19 @@ import { clickAction } from "../selection";
 import { Display, StatusChip } from "./SessionPanel";
 import { useI18n } from "../i18n";
 
+/** The "chosen by" badge of a commit imported from teammates' files. */
+export interface ChoiceMark {
+  text: string;
+  /** Every file and what it said, e.g. "Ana.xlsx: Yes, Luis.xlsx: No". */
+  title: string;
+  /** One file said yes and another no. */
+  disagreement: boolean;
+}
+
 interface Props {
   commits: Commit[];
+  /** Badges of commits chosen through "Import choices". */
+  choiceMarks?: Map<string, ChoiceMark>;
   /** Status of commits that belong to the active cherry-pick session. */
   sessionStatus: Map<string, Display>;
   selected: Set<string>;
@@ -36,7 +47,7 @@ export function formatDate(iso: string) {
 }
 
 export const CommitList = forwardRef<HTMLDivElement, Props>(function CommitList(
-  { commits, sessionStatus, selected, activeIndex, onActivate, onToggle, onSelectRange, onSelectAll, onClearSelection, onOpen },
+  { commits, choiceMarks, sessionStatus, selected, activeIndex, onActivate, onToggle, onSelectRange, onSelectAll, onClearSelection, onOpen },
   ref,
 ) {
   const { t } = useI18n();
@@ -151,6 +162,7 @@ export const CommitList = forwardRef<HTMLDivElement, Props>(function CommitList(
         const selectable = isSelectable(c);
         const isSelected = selected.has(c.hash);
         const status = sessionStatus.get(c.hash);
+        const mark = choiceMarks?.get(c.hash);
         return (
           <div
             key={c.hash}
@@ -191,6 +203,11 @@ export const CommitList = forwardRef<HTMLDivElement, Props>(function CommitList(
               </span>
               {c.isMerge && <span className="badge merge">{t("list.badgeMerge")}</span>}
               {c.alreadyInTarget && !status && <span className="badge applied">{t("list.badgeInTarget")}</span>}
+              {mark && (
+                <span className={`badge choice${mark.disagreement ? " disagree" : ""}`} title={mark.title}>
+                  {mark.text}
+                </span>
+              )}
             </span>
             {/* During a session the author column carries the pick status, so the subject keeps its width. */}
             <span className="author" title={`${c.authorName} <${c.authorEmail}>`}>

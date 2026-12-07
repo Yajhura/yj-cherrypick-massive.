@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ask, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRightLeft, Cherry, Code, Columns3, FolderTree, History, ListChecks, OctagonAlert, Plus, TriangleAlert } from "lucide-react";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ArrowRightLeft, Cherry, Code, Columns3, FileSpreadsheet, FolderTree, History, Info, ListChecks, OctagonAlert, Plus, TriangleAlert } from "lucide-react";
 import { api, Branch, Commit, errorMessage, ExportFormat, OpenedRepo, Queue, Session, Settings } from "../api";
 import { addToBasket, Basket, columnBranch, emptyBasket, isQueueActive, loadIntoBasket, orderByDate, progressOf, targetsDone } from "../basket";
 import { useBranchView, useCommitDetail } from "../hooks";
@@ -8,7 +8,10 @@ import { explorerStart } from "../explorerModel";
 import { samePath } from "../repoTabs";
 import { repoName } from "../runHistoryModel";
 import { useI18n } from "../i18n";
-import { Toolbar } from "./Toolbar";
+import { addVotes, badgeOf, ChoiceSheet, ChoiceSummary, ChoiceVotes, inListOrder, notInList, toCheck, votesTitle } from "../choicesModel";
+import { ExportScope, Toolbar } from "./Toolbar";
+import { ImportChoicesDialog } from "./ImportChoicesDialog";
+import { ChoiceMark } from "./CommitList";
 import { BranchPane } from "./BranchPane";
 import { BranchColumn } from "./BranchColumn";
 import { FilesTab } from "./FilesTab";
@@ -143,6 +146,53 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
   const { source, filters, selected, visible, safeIndex, active: activeCommit } = history;
   const { detail, loading: detailLoading, error: detailError } = useCommitDetail(repo.root, activeCommit, visible[safeIndex + 1] ?? null, settings.ignoreCrAtEol);
 
+  // Import choices: what each teammate's file said, by commit. It lives with the History
+  // selection, so clearing the selection (or changing branch) forgets it too.
+  const [choiceVotes, setChoiceVotes] = useState<ChoiceVotes>(() => new Map());
+  const [choiceFile, setChoiceFile] = useState<{ name: string; sheet: ChoiceSheet } | null>(null);
+  useEffect(() => {
+    if (selected.size === 0) setChoiceVotes((v) => (v.size === 0 ? v : new Map()));
+  }, [selected.size]);
+  const selectedHashes = useMemo(() => new Set(selected.keys()), [selected]);
+  const choiceMarks = useMemo(() => {
+    const marks = new Map<string, ChoiceMark>();
+    for (const [hash, votes] of choiceVotes) {
+      const badge = badgeOf(votes);
+      if (!badge) continue;
+      const names = badge.chosenBy.join(", ");
+      marks.set(hash, {
+        text: t(badge.disagreement ? "choices.badgeDisagree" : "choices.badge", { names }),
+        title: votesTitle(votes, t("choices.yes"), t("choices.no")),
+        disagreement: badge.disagreement,
+      });
+    }
+    return marks;
+  }, [choiceVotes, t]);
+  const outsideList = useMemo(
+    () => notInList(choiceVotes, selectedHashes, new Set(visible.map((c) => c.hash))),
+    [choiceVotes, selectedHashes, visible],
+  );
+
+  const importChoices = async () => {
+    const path = await openDialog({ title: t("choices.fileTitle"), filters: [{ name: t("choices.fileFilter"), extensions: ["xlsx", "xlsm", "xls", "csv"] }] });
+    if (typeof path !== "string") return;
+    try {
+      const sheet = await api.readChoices(path);
+      setChoiceFile({ name: path.split(/[\\/]/).pop() ?? path, sheet });
+    } catch (e) {
+      notify(fail(e), true);
+    }
+  };
+
+  /** Checks the yes commits on top of the user's own selection; nothing is ever unchecked. */
+  const applyChoices = (summary: ChoiceSummary<Commit>) => {
+    const add = toCheck(summary, selectedHashes);
+    add.forEach(history.toggle);
+    setChoiceVotes((v) => addVotes(v, summary));
+    setChoiceFile(null);
+    notify(t("choices.applied", { file: summary.file, count: add.length }));
+  };
+
   // A new tab starts on the default branch, on today's commits.
   useEffect(() => {
     history.reset(defaultSource(props.repo.branches));
@@ -267,7 +317,11 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
     }
   };
 
-  const exportVisible = (format: ExportFormat) => exportCommits(visible, format, `${source ?? "history"}-history`);
+  /** The Export menu: the selected commits in list order, or every commit the list shows. */
+  const exportList = (format: ExportFormat, scope: ExportScope) =>
+    scope === "selected"
+      ? exportCommits(inListOrder([...selected.values()], visible), format, `${source ?? "history"}-selected`)
+      : exportCommits(visible, format, `${source ?? "history"}-history`);
   /** Selected commits as a txt for "Add by hash", oldest first as the cherry-pick applies them. */
   const exportHashes = (commits: Commit[], from: string | null) => exportCommits(orderByDate(commits), "txt", `${from ?? "commits"}-commits`);
 
@@ -357,10 +411,11 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
         branch={source}
         fetching={fetching}
         visibleCount={tab === "history" ? visible.length : 0}
+        selectedCount={tab === "history" ? selected.size : 0}
         onOpenRepo={onOpenRepo}
         onRevealRepo={() => api.revealFolder(repo.root).catch((e) => notify(fail(e), true))}
         onFetch={fetchNow}
-        onExport={exportVisible}
+        onExport={exportList}
         showChanges={tab === "history" ? showChanges : null}
         onToggleChanges={() => setShowChanges(!showChanges)}
         onSettings={onSettings}
@@ -399,16 +454,33 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
             onLoad={loadIntoCherryPick}
             onExportTxt={() => exportHashes([...selected.values()], source)}
             onOpen={openCodeFromHistory}
+            choiceMarks={choiceMarks}
+            actions={
+              <button className="btn" onClick={importChoices} disabled={!source} title={t("choices.importTitle")}>
+                <FileSpreadsheet size={16} /> {t("choices.import")}
+              </button>
+            }
             notices={
-              fetchError && (
-                <div className="notice warn" role="status">
-                  <TriangleAlert size={16} />
-                  <span className="grow">{t("app.fetchFailed", { error: fetchError })}</span>
-                  <button className="btn ghost" onClick={fetchNow}>
-                    {t("common.retry")}
-                  </button>
-                </div>
-              )
+              <>
+                {fetchError && (
+                  <div className="notice warn" role="status">
+                    <TriangleAlert size={16} />
+                    <span className="grow">{t("app.fetchFailed", { error: fetchError })}</span>
+                    <button className="btn ghost" onClick={fetchNow}>
+                      {t("common.retry")}
+                    </button>
+                  </div>
+                )}
+                {outsideList.length > 0 && (
+                  <div className="notice warn" role="status">
+                    <Info size={16} />
+                    <span className="grow">{t("choices.outside", { count: outsideList.length })}</span>
+                    <button className="btn ghost" onClick={() => history.changeFilters({ hash: outsideList.join(" ") })}>
+                      {t("choices.showThem")}
+                    </button>
+                  </div>
+                )}
+              </>
             }
           />
         </main>
@@ -564,6 +636,14 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
       <div {...panel("runs")} className="branches-panel">
         <RunHistory active={active && tab === "runs"} refreshKey={run.runsKey} repo={repo.root} notify={notify} />
       </div>
+      <ImportChoicesDialog
+        file={active ? choiceFile : null}
+        repoRoot={repo.root}
+        ticketPattern={settings.ticketPattern}
+        selected={selectedHashes}
+        onApply={applyChoices}
+        onClose={() => setChoiceFile(null)}
+      />
       <FileSearch
         open={searchOpen && active}
         files={files}

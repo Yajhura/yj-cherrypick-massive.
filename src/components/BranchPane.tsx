@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { Branch } from "../api";
 import { BranchView } from "../hooks";
 import { FilterBar } from "./FilterBar";
-import { CommitList } from "./CommitList";
+import { ChoiceMark, CommitList } from "./CommitList";
 import { Display } from "./SessionPanel";
 import { useI18n } from "../i18n";
 
@@ -16,6 +16,10 @@ interface Props {
   notices?: ReactNode;
   /** Narrow layout for a column of the Branches tab. */
   compact?: boolean;
+  /** Extra selection actions under the filters, such as Import choices. */
+  actions?: ReactNode;
+  /** "Chosen by" badges of imported choices. */
+  choiceMarks?: Map<string, ChoiceMark>;
   onLoad: () => void;
   onExportTxt: () => void;
   onOpen: (index: number) => void;
@@ -23,7 +27,7 @@ interface Props {
 
 /** One branch's filters and commit list: the History tab and each Branches column. */
 export const BranchPane = forwardRef<HTMLDivElement, Props>(function BranchPane(
-  { view, branches, sessionStatus, searchRef, notices, compact, onLoad, onExportTxt, onOpen },
+  { view, branches, sessionStatus, searchRef, notices, compact, actions, choiceMarks, onLoad, onExportTxt, onOpen },
   listRef,
 ) {
   const { t } = useI18n();
@@ -45,6 +49,7 @@ export const BranchPane = forwardRef<HTMLDivElement, Props>(function BranchPane(
         onExportTxt={onExportTxt}
         onChange={view.changeFilters}
       />
+      {actions && <div className="selection-actions">{actions}</div>}
       {notices}
       {view.datesCleared && (
         <div className="notice warn" role="status">
@@ -82,6 +87,7 @@ export const BranchPane = forwardRef<HTMLDivElement, Props>(function BranchPane(
         <CommitList
           ref={listRef}
           commits={visible}
+          choiceMarks={choiceMarks}
           sessionStatus={sessionStatus}
           selected={new Set(selected.keys())}
           activeIndex={view.safeIndex}

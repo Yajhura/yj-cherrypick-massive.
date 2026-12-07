@@ -8,21 +8,27 @@ interface Props {
   branch: string | null;
   fetching: boolean;
   visibleCount: number;
+  /** Commits selected in the list; 0 disables "Selected" in the Export menu. */
+  selectedCount: number;
   onOpenRepo: () => void;
   /** Shows the repository folder in Windows Explorer. */
   onRevealRepo: () => void;
   onFetch: () => void;
-  onExport: (format: ExportFormat) => void;
+  onExport: (format: ExportFormat, scope: ExportScope) => void;
   onSettings: () => void;
   /** null hides the toggle (the Cherry-pick tab has no changes panel). */
   showChanges: boolean | null;
   onToggleChanges: () => void;
 }
 
+/** What the Export menu writes: the selected commits or every commit the list shows. */
+export type ExportScope = "selected" | "visible";
+
 const formats: { format: ExportFormat; label: Key; Icon: typeof Table }[] = [
   { format: "xlsx", label: "toolbar.exportXlsx", Icon: FileSpreadsheet },
   { format: "csv", label: "toolbar.exportCsv", Icon: Table },
   { format: "markdown", label: "toolbar.exportMd", Icon: FileText },
+  { format: "txt", label: "toolbar.exportTxt", Icon: FileText },
 ];
 
 function repoName(root: string) {
@@ -31,7 +37,7 @@ function repoName(root: string) {
 
 export function Toolbar(props: Props) {
   const { t } = useI18n();
-  const { repoRoot, branch, fetching, visibleCount } = props;
+  const { repoRoot, branch, fetching, visibleCount, selectedCount } = props;
   const changesLabel = props.showChanges ? t("toolbar.hideChanges") : t("toolbar.showChanges");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -63,7 +69,7 @@ export function Toolbar(props: Props) {
       <div className="menu-wrap" ref={menuRef}>
         <button
           className="btn"
-          disabled={visibleCount === 0}
+          disabled={visibleCount === 0 && selectedCount === 0}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((o) => !o)}
@@ -72,19 +78,32 @@ export function Toolbar(props: Props) {
           <Download size={16} /> {t("toolbar.export")} {visibleCount > 0 ? visibleCount : ""} <ChevronDown size={14} />
         </button>
         {menuOpen && (
-          <div className="menu" role="menu" onKeyDown={(e) => e.key === "Escape" && setMenuOpen(false)}>
+          <div className="menu export-menu" role="menu" onKeyDown={(e) => e.key === "Escape" && setMenuOpen(false)}>
             {formats.map(({ format, label, Icon }) => (
-              <button
-                key={format}
-                role="menuitem"
-                autoFocus={format === "xlsx"}
-                onClick={() => {
-                  setMenuOpen(false);
-                  props.onExport(format);
-                }}
-              >
-                <Icon size={16} /> {t(label)}
-              </button>
+              <div key={format} className="export-row" role="group" aria-label={t(label)}>
+                <span className="export-format">
+                  <Icon size={16} aria-hidden="true" /> {t(label)}
+                </span>
+                {(["selected", "visible"] as const).map((scope) => {
+                  const count = scope === "selected" ? selectedCount : visibleCount;
+                  return (
+                    <button
+                      key={scope}
+                      role="menuitem"
+                      disabled={count === 0}
+                      autoFocus={format === "xlsx" && scope === (selectedCount > 0 ? "selected" : "visible")}
+                      title={scope === "selected" && count === 0 ? t("toolbar.exportNoSelection") : undefined}
+                      aria-label={`${t(label)}: ${t(scope === "selected" ? "toolbar.exportSelected" : "toolbar.exportVisible", { count })}`}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        props.onExport(format, scope);
+                      }}
+                    >
+                      {t(scope === "selected" ? "toolbar.exportSelected" : "toolbar.exportVisible", { count })}
+                    </button>
+                  );
+                })}
+              </div>
             ))}
           </div>
         )}
