@@ -1,4 +1,4 @@
-import type { Hunk, Range, SplitRow } from "./diffModel.ts";
+import { changeStops, type Hunk, type MarkedSegment, type Range, type Segment, type SplitRow } from "./diffModel.ts";
 
 /** A line of the current worktree file, with its 1-based line number. */
 export interface ConflictLine {
@@ -114,13 +114,155 @@ export function findHits(cells: SearchCell[], query: string): Hit[] {
   return hits;
 }
 
-/** Character ranges of the hits in each cell key. */
-export function rangesByCell(hits: Hit[]): Map<string, Range[]> {
+/**
+ * Character ranges of the first `limit` hits in each cell key, in one pass. Cells that
+ * share a hit (a line shown on both sides) share the range object, not the array.
+ */
+export function rangesByCell(hits: Hit[], limit = Infinity): Map<string, Range[]> {
   const map = new Map<string, Range[]>();
-  for (const h of hits) {
-    for (const key of h.keys) map.set(key, [...(map.get(key) ?? []), [h.start, h.end]]);
+  const n = Math.min(hits.length, limit);
+  for (let i = 0; i < n; i++) {
+    const h = hits[i];
+    const range: Range = [h.start, h.end];
+    for (const key of h.keys) {
+      const list = map.get(key);
+      if (list) list.push(range);
+      else map.set(key, [range]);
+    }
   }
   return map;
+}
+
+/** Rows that hold hits, in display order, each once. */
+export function hitRows(hits: Hit[]): string[] {
+  const rows: string[] = [];
+  for (const h of hits) if (rows[rows.length - 1] !== h.row) rows.push(h.row);
+  return rows;
+}
+
+/**
+ * Same result as `markRanges` for ranges sorted by start and not overlapping (search
+ * hits), in a single pass over segments and ranges instead of ranges × pieces.
+ */
+export function markSorted(segments: Segment[], ranges: Range[]): MarkedSegment[] {
+  const out: MarkedSegment[] = [];
+  const add = (text: string, cls: string, changed: boolean) => {
+    const last = out[out.length - 1];
+    if (last && last.cls === cls && last.changed === changed) last.text += text;
+    else out.push({ text, cls, changed });
+  };
+  let r = 0;
+  let pos = 0;
+  for (const seg of segments) {
+    const end = pos + seg.text.length;
+    let at = pos;
+    while (at < end) {
+      while (r < ranges.length && ranges[r][1] <= at) r++;
+      const range = ranges[r];
+      if (!range || range[0] >= end) {
+        add(seg.text.slice(at - pos), seg.cls, false);
+        at = end;
+      } else if (range[0] > at) {
+        add(seg.text.slice(at - pos, range[0] - pos), seg.cls, false);
+        at = range[0];
+      } else {
+        const stop = Math.min(range[1], end);
+        add(seg.text.slice(at - pos, stop - pos), seg.cls, true);
+        at = stop;
+      }
+    }
+    pos = end;
+  }
+  return out;
+}
+
+/** What a mark of the overview ruler stands for. */
+export type RulerKind = "onlyTarget" | "onlyCommit" | "changed" | "conflict";
+
+/**
+ * Consecutive rows of one kind, located by the row ids the view renders (`firstRow` to
+ * `lastRow`) and described by file lines `from`-`to`: target lines for `onlyTarget`,
+ * commit lines for `onlyCommit` and `changed`, worktree lines for `conflict`.
+ */
+export interface RulerRun {
+  kind: RulerKind;
+  firstRow: string;
+  lastRow: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * Ruler runs of the side-by-side compare: a deleted line alone is only in the target, an
+ * added line alone only in the commit, a deleted line paired with an added one changed.
+ * Unchanged rows, hidden gaps and separators end a run.
+ */
+export function compareRuns(split: SplitRow[]): RulerRun[] {
+  const runs: RulerRun[] = [];
+  let open: RulerRun | null = null;
+  for (const r of split) {
+    if (r.type !== "pair" || r.left === r.right) {
+      open = null;
+      continue;
+    }
+    const kind: RulerKind = r.left && r.right ? "changed" : r.left ? "onlyTarget" : "onlyCommit";
+    const line = (kind === "onlyTarget" ? r.left?.oldNo : r.right?.newNo) ?? 0;
+    if (open && open.kind === kind) {
+      open.lastRow = r.id;
+      open.to = line;
+    } else {
+      open = { kind, firstRow: r.id, lastRow: r.id, from: line, to: line };
+      runs.push(open);
+    }
+  }
+  return runs;
+}
+
+/** Row ids where each block of consecutive changes of the compare starts, in order. */
+export function compareStops(hunks: Hunk[]): string[] {
+  return changeStops([{ path: "", hunks }]).map((s) => s.rowId);
+}
+
+/** One ruler run per conflict block over the rows of the conflict view (row index ids). */
+export function conflictRuns(rows: ConflictRow[]): RulerRun[] {
+  const runs: RulerRun[] = [];
+  let open: RulerRun | null = null;
+  let block = -1;
+  rows.forEach((r, i) => {
+    if (r.kind !== "conflict") {
+      open = null;
+      return;
+    }
+    const lines = [r.left?.line, r.right?.line].filter((n): n is number => n != null);
+    if (!open || r.block !== block) {
+      open = { kind: "conflict", firstRow: String(i), lastRow: String(i), from: Math.min(...lines), to: Math.max(...lines) };
+      block = r.block;
+      runs.push(open);
+    } else {
+      open.lastRow = String(i);
+      open.from = Math.min(open.from, ...lines);
+      open.to = Math.max(open.to, ...lines);
+    }
+  });
+  return runs;
+}
+
+/** Ruler runs of the current file: each block from its `<<<<<<<` line to its `>>>>>>>` line. */
+export function currentFileRuns(content: string): RulerRun[] {
+  const lines = content.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  const runs: RulerRun[] = [];
+  let start = 0;
+  lines.forEach((text, i) => {
+    const line = i + 1;
+    if (!start && text.startsWith("<<<<<<<")) start = line;
+    else if (start && text.startsWith(">>>>>>>")) {
+      runs.push({ kind: "conflict", firstRow: String(start), lastRow: String(line), from: start, to: line });
+      start = 0;
+    }
+  });
+  if (start) runs.push({ kind: "conflict", firstRow: String(start), lastRow: String(lines.length), from: start, to: lines.length });
+  return runs;
 }
 
 /** Searchable cells of the conflict view: row index, `|L` target and `|R` incoming. */

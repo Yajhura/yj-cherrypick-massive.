@@ -1,15 +1,38 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Code, LoaderCircle, Maximize2, Minimize2, RefreshCw, Search, WrapText, X } from "lucide-react";
 import { api, ConflictFile, errorMessage } from "../api";
-import { compareCells, compareSummary, conflictCells, conflictRows, conflictSides, ConflictLine, findHits, rangesByCell, SearchCell } from "../conflictModel";
-import { buildRows, languageFor, parseHunks, Reveal, Row, Segment, toSplit } from "../diffModel";
+import {
+  compareCells,
+  compareRuns,
+  compareStops,
+  compareSummary,
+  conflictCells,
+  conflictRows,
+  conflictRuns,
+  conflictSides,
+  ConflictLine,
+  ConflictRow,
+  currentFileRuns,
+  findHits,
+  hitRows,
+  rangesByCell,
+  RulerRun,
+  SearchCell,
+} from "../conflictModel";
+import { buildRows, languageFor, parseHunks, Range, Reveal, Row, Segment, toSplit } from "../diffModel";
 import { highlightLines } from "../highlight";
 import { useI18n } from "../i18n";
-import { cellMarks, CodeText, DiffView, SearchMarks } from "./DiffView";
+import { cellCurrent, cellHits, CodeText, DiffView, SearchMarks } from "./DiffView";
+import { OverviewRuler } from "./OverviewRuler";
 
 type View = "conflicts" | "compare" | "current";
 
 const MAX_PREF = "cpm.conflictMaximized";
+
+/** Matches highlighted at most; the counter still shows every match. */
+export const MAX_MARKS = 5000;
+
+const NO_RUNS: RulerRun[] = [];
 
 function readMaximized(): boolean {
   try {
@@ -47,6 +70,64 @@ function segsByLine(lines: ConflictLine[], language: string | null): Map<number,
   return new Map(lines.map((l, i) => [l.line, segs[i] ?? []]));
 }
 
+function SideCell({ line, kind, segs, hits, current }: { line: ConflictLine | null; kind: string; segs: Segment[] | undefined; hits: Range[] | undefined; current: Range | undefined }) {
+  return line ? (
+    <>
+      <span className="num">{line.line}</span>
+      <span className={`cell ${kind}`}>
+        <CodeText text={line.text} segs={segs} hits={hits} current={current} />
+      </span>
+    </>
+  ) : (
+    <>
+      <span className="num empty" />
+      <span className="cell empty" />
+    </>
+  );
+}
+
+/** A row of the conflict view; props keep their identity unless this row changed. */
+const ConflictRowView = memo(function ConflictRowView(p: {
+  index: number;
+  row: ConflictRow;
+  first: boolean;
+  isCurrent: boolean;
+  leftSegs: Segment[] | undefined;
+  rightSegs: Segment[] | undefined;
+  leftHits: Range[] | undefined;
+  rightHits: Range[] | undefined;
+  leftCurrent: Range | undefined;
+  rightCurrent: Range | undefined;
+}) {
+  const r = p.row;
+  if (r.kind === "same") {
+    return (
+      <div data-srow={p.index} className="d-row" role="row">
+        <SideCell line={r} kind="" segs={p.leftSegs} hits={p.leftHits} current={p.leftCurrent} />
+        <SideCell line={r} kind="" segs={p.rightSegs} hits={p.rightHits} current={p.rightCurrent} />
+      </div>
+    );
+  }
+  return (
+    <div data-srow={p.index} data-block={p.first ? r.block : undefined} className={`d-row conflict-row${p.first ? " block-start" : ""}${p.isCurrent ? " current" : ""}`} role="row">
+      <SideCell line={r.left} kind="del" segs={p.leftSegs} hits={p.leftHits} current={p.leftCurrent} />
+      <SideCell line={r.right} kind="add" segs={p.rightSegs} hits={p.rightHits} current={p.rightCurrent} />
+    </div>
+  );
+});
+
+/** A line of the current-file view. */
+const CurrentLine = memo(function CurrentLine(p: { line: number; text: string; conflict: boolean; segs: Segment[] | undefined; hits: Range[] | undefined; current: Range | undefined }) {
+  return (
+    <div data-line={p.line} className={`d-row${p.conflict ? " conflict-line" : ""}`} role="row">
+      <span className="num">{p.line}</span>
+      <span className="cell">
+        <CodeText text={p.text} segs={p.segs} hits={p.hits} current={p.current} />
+      </span>
+    </div>
+  );
+});
+
 /**
  * A conflicted file of the paused session: the conflict blocks side by side, the whole
  * target vs the whole commit, or the current worktree file. Highlighted, searchable and
@@ -67,7 +148,10 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
   const [compareError, setCompareError] = useState<string | null>(null);
   const [reveal, setReveal] = useState<Map<string, Reveal>>(new Map());
   const [query, setQuery] = useState("");
+  // Typing updates the box at once; matches and marks follow in a deferred render.
+  const deferredQuery = useDeferredValue(query);
   const [hit, setHit] = useState(0);
+  const [change, setChange] = useState(0);
   const [maximized, setMaximizedState] = useState(readMaximized);
   const setMaximized = (on: boolean) => {
     setMaximizedState(on);
@@ -105,6 +189,7 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
       setQuery("");
       setHit(0);
     }
+    setChange(0);
     setPatch(null);
     setCompareError(null);
     setReveal(new Map());
@@ -151,6 +236,9 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
     return lines.map((text, i): Row => ({ type: "line", id: `0:${i}`, line: { kind: "ctx", text, oldNo: i + 1, newNo: i + 1 } }));
   }, [hunks, newSegs, reveal]);
   const summary = useMemo(() => (hunks ? compareSummary(hunks) : null), [hunks]);
+  const compareSplit = useMemo(() => toSplit(compareRows), [compareRows]);
+  const stops = useMemo(() => (hunks ? compareStops(hunks) : []), [hunks]);
+  const currentChange = stops.length > 0 ? Math.min(change, stops.length - 1) : -1;
 
   const onReveal = useCallback((key: string, side: "top" | "bottom", count: number) => {
     setReveal((all) => {
@@ -178,42 +266,49 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
   const cells = useMemo((): SearchCell[] => {
     if (!textual) return [];
     if (view === "conflicts") return parsed ? conflictCells(parsed.rows) : [];
-    if (view === "compare") return compareCells(toSplit(compareRows));
+    if (view === "compare") return compareCells(compareSplit);
     return currentLines.map((text, i) => ({ row: String(i + 1), keys: [String(i + 1)], text }));
-  }, [textual, view, parsed, compareRows, currentLines]);
-  const hits = useMemo(() => findHits(cells, query), [cells, query]);
+  }, [textual, view, parsed, compareSplit, currentLines]);
+  const hits = useMemo(() => findHits(cells, deferredQuery), [cells, deferredQuery]);
   const current = hits.length > 0 ? Math.min(hit, hits.length - 1) : -1;
-  const search = useMemo((): SearchMarks => ({ ranges: rangesByCell(hits), current: hits[current] ?? null }), [hits, current]);
+  // All marks depend on the hits only; the current match is kept apart, so moving to the
+  // next match re-renders just the rows that lose or gain it.
+  const ranges = useMemo(() => rangesByCell(hits, MAX_MARKS), [hits]);
+  const currentHit = hits[current] ?? null;
+  const currentMark = useMemo(() => (currentHit ? { keys: currentHit.keys, range: [currentHit.start, currentHit.end] as Range } : null), [currentHit]);
+  const search = useMemo((): SearchMarks => ({ ranges, current: currentMark }), [ranges, currentMark]);
+  const tickRows = useMemo(() => hitRows(hits), [hits]);
+
+  const rowAttr = view === "conflicts" ? "data-srow" : view === "compare" ? "data-row" : "data-line";
+  const runs = useMemo((): RulerRun[] => {
+    if (!textual) return NO_RUNS;
+    if (view === "conflicts") return parsed ? conflictRuns(parsed.rows) : NO_RUNS;
+    if (view === "compare") return compareRuns(compareSplit);
+    return file?.working != null ? currentFileRuns(file.working) : NO_RUNS;
+  }, [textual, view, parsed, compareSplit, file]);
 
   useEffect(() => {
-    const h = hits[current];
-    if (!h) return;
-    const attr = view === "conflicts" ? "data-srow" : view === "compare" ? "data-row" : "data-line";
-    bodyRef.current?.querySelector(`[${attr}="${h.row}"]`)?.scrollIntoView({ block: "center" });
-  }, [hits, current, view]);
+    if (!currentHit) return;
+    bodyRef.current?.querySelector(`[${rowAttr}="${currentHit.row}"]`)?.scrollIntoView({ block: "center" });
+  }, [currentHit, rowAttr]);
 
   const step = (delta: number) => hits.length > 0 && setHit((current + delta + hits.length) % hits.length);
 
   const goTo = (index: number) => {
+    if (index < 0 || index >= blocks.length) return;
     setBlock(index);
     const attr = view === "conflicts" ? `[data-block="${index}"]` : `[data-line="${blocks[index]?.markerLine}"]`;
     bodyRef.current?.querySelector(attr)?.scrollIntoView({ block: "center" });
   };
 
-  const cell = (line: ConflictLine | null, kind: string, key: string, segs: Map<number, Segment[]> | undefined) =>
-    line ? (
-      <>
-        <span className="num">{line.line}</span>
-        <span className={`cell ${kind}`}>
-          <CodeText text={line.text} segs={segs?.get(line.line)} {...cellMarks(search, key)} />
-        </span>
-      </>
-    ) : (
-      <>
-        <span className="num empty" />
-        <span className="cell empty" />
-      </>
-    );
+  const goToChange = (index: number) => {
+    if (index < 0 || index >= stops.length) return;
+    setChange(index);
+    bodyRef.current?.querySelector(`[data-row="${stops[index]}"]`)?.scrollIntoView({ block: "center" });
+  };
+
+  /** F7 / Alt+Down and Shift+F7 / Alt+Up: the next or previous change (Compare) or conflict block. */
+  const navigate = (delta: number) => (view === "compare" ? goToChange(currentChange + delta) : goTo(block + delta));
 
   let body: React.ReactNode = null;
   if (file && !textual) {
@@ -226,20 +321,24 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
         {blocks.length === 0 && <p className="viewer-note">{t("conflict.noMarkers")}</p>}
         <div className="diff-table split" role="table">
           {parsed.rows.map((r, i) => {
-            if (r.kind === "same") {
-              return (
-                <div key={i} data-srow={i} className="d-row" role="row">
-                  {cell(r, "", `${i}|L`, sideSegs?.left)}
-                  {cell(r, "", `${i}|R`, sideSegs?.right)}
-                </div>
-              );
-            }
-            const first = i === 0 || parsed.rows[i - 1].kind !== "conflict" || (parsed.rows[i - 1] as { block: number }).block !== r.block;
+            const conflict = r.kind === "conflict";
+            const first = conflict && (i === 0 || parsed.rows[i - 1].kind !== "conflict" || (parsed.rows[i - 1] as { block: number }).block !== r.block);
+            const left = r.kind === "same" ? r : r.left;
+            const right = r.kind === "same" ? r : r.right;
             return (
-              <div key={i} data-srow={i} data-block={first ? r.block : undefined} className={`d-row conflict-row${first ? " block-start" : ""}${r.block === block ? " current" : ""}`} role="row">
-                {cell(r.left, "del", `${i}|L`, sideSegs?.left)}
-                {cell(r.right, "add", `${i}|R`, sideSegs?.right)}
-              </div>
+              <ConflictRowView
+                key={i}
+                index={i}
+                row={r}
+                first={first}
+                isCurrent={conflict && r.block === block}
+                leftSegs={left ? sideSegs?.left.get(left.line) : undefined}
+                rightSegs={right ? sideSegs?.right.get(right.line) : undefined}
+                leftHits={cellHits(search, `${i}|L`)}
+                rightHits={cellHits(search, `${i}|R`)}
+                leftCurrent={cellCurrent(search, `${i}|L`)}
+                rightCurrent={cellCurrent(search, `${i}|R`)}
+              />
             );
           })}
         </div>
@@ -252,12 +351,15 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
       ) : (
         <div className="diff-table full" role="table">
           {currentLines.map((text, i) => (
-            <div key={i} data-line={i + 1} className={`d-row${conflictLines.has(i + 1) ? " conflict-line" : ""}`} role="row">
-              <span className="num">{i + 1}</span>
-              <span className="cell">
-                <CodeText text={text} segs={currentSegs?.[i]} {...cellMarks(search, String(i + 1))} />
-              </span>
-            </div>
+            <CurrentLine
+              key={i}
+              line={i + 1}
+              text={text}
+              conflict={conflictLines.has(i + 1)}
+              segs={currentSegs?.[i]}
+              hits={cellHits(search, String(i + 1))}
+              current={cellCurrent(search, String(i + 1))}
+            />
           ))}
         </div>
       );
@@ -269,7 +371,7 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
       body = (
         <>
           {same && <p className="viewer-note">{file.target !== file.incoming ? t("conflict.eolOnlyDiff") : t("conflict.noDiff")}</p>}
-          <DiffView rows={compareRows} mode="split" oldSegs={oldSegs} newSegs={newSegs} currentRow={null} onReveal={onReveal} search={search} />
+          <DiffView rows={compareRows} mode="split" oldSegs={oldSegs} newSegs={newSegs} currentRow={stops[currentChange] ?? null} onReveal={onReveal} search={search} />
         </>
       );
     }
@@ -299,6 +401,12 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
         } else if (e.key === "F3") {
           e.preventDefault();
           step(e.shiftKey ? -1 : 1);
+        } else if (e.key === "F7" && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          navigate(e.shiftKey ? -1 : 1);
+        } else if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          e.preventDefault();
+          navigate(e.key === "ArrowDown" ? 1 : -1);
         }
       }}
     >
@@ -334,8 +442,8 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
                   }
                 }}
               />
-              <span className="muted mono" aria-live="polite">
-                {query ? (hits.length > 0 ? t("conflict.findCount", { current: current + 1, total: hits.length }) : t("files.noMatches")) : ""}
+              <span className="muted mono" aria-live="polite" title={hits.length > MAX_MARKS ? t("conflict.findCapped", { count: MAX_MARKS }) : undefined}>
+                {query ? (hits.length > 0 ? t("conflict.findCount", { current: current + 1, total: hits.length }) : deferredQuery === query ? t("files.noMatches") : "") : ""}
               </span>
               <button className="btn ghost icon-btn" onClick={() => step(-1)} disabled={hits.length === 0} aria-label={t("files.prev")} title={`${t("files.prev")} (Shift+Enter, Shift+F3)`}>
                 <ChevronUp size={14} />
@@ -344,18 +452,32 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
                 <ChevronDown size={14} />
               </button>
             </div>
-            {view !== "compare" && (
+            {view !== "compare" ? (
               <div className="change-nav" role="group" aria-label={t("conflict.blocks")}>
-                <button className="btn icon-btn" onClick={() => goTo(block - 1)} disabled={blocks.length === 0 || block <= 0} aria-label={t("conflict.prev")} title={t("conflict.prev")}>
+                <button className="btn icon-btn" onClick={() => goTo(block - 1)} disabled={blocks.length === 0 || block <= 0} aria-label={t("conflict.prev")} title={`${t("conflict.prev")} (Shift+F7, Alt+↑)`}>
                   <ArrowUp size={16} />
                 </button>
                 <span className="mono" aria-live="polite">
                   {blocks.length === 0 ? t("conflict.noneShort") : t("conflict.blockOf", { n: block + 1, total: blocks.length })}
                 </span>
-                <button className="btn icon-btn" onClick={() => goTo(block + 1)} disabled={blocks.length === 0 || block >= blocks.length - 1} aria-label={t("conflict.next")} title={t("conflict.next")}>
+                <button className="btn icon-btn" onClick={() => goTo(block + 1)} disabled={blocks.length === 0 || block >= blocks.length - 1} aria-label={t("conflict.next")} title={`${t("conflict.next")} (F7, Alt+↓)`}>
                   <ArrowDown size={16} />
                 </button>
               </div>
+            ) : (
+              textual && (
+                <div className="change-nav" role="group" aria-label={t("conflict.changes")}>
+                  <button className="btn icon-btn" onClick={() => goToChange(currentChange - 1)} disabled={currentChange <= 0} aria-label={t("conflict.prevChange")} title={`${t("conflict.prevChange")} (Shift+F7, Alt+↑)`}>
+                    <ArrowUp size={16} />
+                  </button>
+                  <span className="mono" aria-live="polite">
+                    {stops.length === 0 ? t("conflict.noChanges") : t("conflict.changeOf", { n: currentChange + 1, total: stops.length })}
+                  </span>
+                  <button className="btn icon-btn" onClick={() => goToChange(currentChange + 1)} disabled={currentChange < 0 || currentChange >= stops.length - 1} aria-label={t("conflict.nextChange")} title={`${t("conflict.nextChange")} (F7, Alt+↓)`}>
+                    <ArrowDown size={16} />
+                  </button>
+                </div>
+              )
             )}
             {file?.eolMismatch && canResolveEol && (
               <button
@@ -426,8 +548,11 @@ export function ConflictViewer({ path, onClose, onOpenInEditor, onResolveLineEnd
               {note.text}
             </p>
           )}
-          <div className="viewer-scroll" ref={bodyRef}>
-            {body}
+          <div className="viewer-main">
+            <div className="viewer-scroll" ref={bodyRef}>
+              <div className="viewer-content">{body}</div>
+            </div>
+            {body !== null && textual && <OverviewRuler scrollRef={bodyRef} attr={rowAttr} runs={runs} hitRows={tickRows} currentRow={currentHit?.row ?? null} />}
           </div>
         </div>
       )}
