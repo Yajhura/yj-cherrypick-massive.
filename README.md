@@ -23,12 +23,12 @@ The app pushes the new branch when every commit is applied. You then open the pu
 | Cherry-pick | Alt+2 | Apply the selected commits to one or more targets, follow progress, resolve conflicts, see the summary. |
 | Code | Alt+3 | Read a commit file by file: folder tree, side by side or unified diff, word-level changes, change navigator. |
 | Branches | Alt+4 | Compare 2 to 4 branches side by side, each with its own filters and selection. |
-| Files | Alt+5 | Browse any branch's folders and files without checkout, see who changed each line (blame on hover), file history, find in file. |
+| Files | Alt+5 | Browse any branch's folders and files without checkout, see who changed each line (blame on hover), file history, find in file. **Search** (Ctrl+Shift+F) looks for text in every file of the chosen branch (no checkout), with Match case (Aa), Whole word (ab), Regex (.*) and an optional "files to include" filter (e.g. `*.cs, src/**`); results are grouped by file and capped at 2,000 lines; click one (or Enter) to open the file at that line with the match highlighted. |
 | Runs | Alt+6 | History of the finished cherry-picks of this tab's repository only: date, target, branch, result and the commits of each run. Clearing it removes only this repository's runs. |
 
 Several repositories can be open at once, each in its own tab above the app tabs. Switch with a click or Ctrl+Tab / Ctrl+Shift+Tab; each tab keeps its filters, selection and views. The **+** button shows the recent repositories and "Browse folder…"; picking one that is already open just switches to its tab (Ctrl+O still opens the folder picker directly). Open tabs are reopened on the next start. There is still one cherry-pick at a time: the tab of its repo shows a dot, and the Cherry-pick tab of any other repo links to it.
 
-Press **F1** in any tab to search a file by name or path.
+Press **F1** in any tab to search a file by name or path, and **Ctrl+Shift+F** to search the code of the Files tab branch.
 
 ## How a cherry-pick runs
 

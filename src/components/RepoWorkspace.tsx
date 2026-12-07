@@ -124,6 +124,8 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Bumped by Ctrl+Shift+F: the Files tab shows its code search and focuses it.
+  const [codeSearchRequest, setCodeSearchRequest] = useState(0);
   // The Code tab follows the History list, or the list of the column it was opened from.
   const [codeList, setCodeList] = useState<{ commits: Commit[]; index: number } | null>(null);
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -288,6 +290,11 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
       if (e.key === "F1") {
         e.preventDefault();
         setSearchOpen(true);
+      } else if (e.code === "KeyF" && e.ctrlKey && e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        if (searchOpen) return;
+        setTab("files");
+        setCodeSearchRequest((k) => k + 1);
       } else if (e.key === "/" && !typing && tab === "history") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -373,7 +380,7 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
         <button {...tabButton("branches")} className="tab" title="Alt+4">
           <Columns3 size={15} aria-hidden="true" /> {t("tabs.branches")}
         </button>
-        <button {...tabButton("files")} className="tab" title="Alt+5 · F1">
+        <button {...tabButton("files")} className="tab" title="Alt+5 · F1 · Ctrl+Shift+F">
           <FolderTree size={15} aria-hidden="true" /> {t("tabs.files")}
         </button>
         <button {...tabButton("runs")} className="tab" title="Alt+6">
@@ -551,6 +558,7 @@ export function RepoWorkspace({ initialTab, active, blocked, settings, run, noti
           active={active && tab === "files"}
           onOpenCommit={openCommitByHash}
           notify={notify}
+          searchRequest={codeSearchRequest}
         />
       </div>
       <div {...panel("runs")} className="branches-panel">

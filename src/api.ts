@@ -231,6 +231,38 @@ export interface Blame {
   commits: Record<string, BlameCommit>;
 }
 
+export interface CodeSearchOptions {
+  matchCase: boolean;
+  wholeWord: boolean;
+  /** False: the query is a fixed string. */
+  regex: boolean;
+  /** Comma-separated path globs, e.g. `*.cs, src/**`; empty searches every file. */
+  include: string;
+}
+
+/** One matching line. Offsets are UTF-16 code units, i.e. JavaScript string indices. */
+export interface CodeMatch {
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** 1-based column of the first match. */
+  column: number;
+  /** `[start, end)` of every match, relative to the whole line. */
+  ranges: [number, number][];
+  /** The line, cut to about 500 characters around the first match when longer. */
+  text: string;
+  /** Where `text` starts in the line. */
+  textOffset: number;
+  /** The line goes on after `text`. */
+  cutEnd: boolean;
+}
+
+export interface CodeSearchResult {
+  matches: CodeMatch[];
+  truncated: boolean;
+  totalFiles: number;
+}
+
 export type ExportFormat = "csv" | "markdown" | "xlsx" | "txt";
 
 /** Errors from Rust arrive as plain strings; normalize anything else. */
@@ -300,6 +332,8 @@ export const api = {
   readFile: (repo: string, rev: string, path: string) => invoke<FileContent>("read_file", { repo, rev, path }),
   blameFile: (repo: string, rev: string, path: string) => invoke<Blame>("blame_file", { repo, rev, path }),
   fileLog: (repo: string, rev: string, path: string, ticketPattern: string) => invoke<Commit[]>("file_log", { repo, rev, path, ticketPattern }),
+  searchCode: (repo: string, rev: string, query: string, options: CodeSearchOptions) =>
+    invoke<CodeSearchResult>("search_code", { repo, rev, query, options }),
   exportCommits: (commits: Commit[], format: ExportFormat, path: string) =>
     invoke<void>("export_commits", { commits, format, path }),
 };

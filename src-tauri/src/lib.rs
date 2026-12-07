@@ -334,6 +334,11 @@ async fn file_log(repo: String, rev: String, path: String, ticket_pattern: Strin
 }
 
 #[tauri::command]
+async fn search_code(repo: String, rev: String, query: String, options: explorer::CodeSearchOptions) -> AppResult<explorer::CodeSearchResult> {
+    blocking(move || explorer::search_code(&Git::new(&repo), &rev, &query, &options)).await
+}
+
+#[tauri::command]
 async fn git_identity(repo: String) -> AppResult<identity::Identity> {
     blocking(move || identity::git_identity(&Git::new(&repo))).await
 }
@@ -401,6 +406,7 @@ pub fn run() {
             read_file,
             blame_file,
             file_log,
+            search_code,
             current_session,
             remove_pending_commits,
             conflict_status,
